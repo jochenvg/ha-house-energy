@@ -24,9 +24,10 @@ quarter-hour by price and priority, and the controllers that ask it for energy:
 |---|---|---|
 | Energy balance, supply stack, allocator | pyscript | **shadow**: decides next to pyscript and compares, never acts |
 | Grid meter EMData (Shelly Pro 3EM): quarter-hour net per channel, database logging, gap fill | integration (from 0.2) | **live**: replaces pyscript `shelly_ingest` |
-| Solar controller | pyscript | not yet (library only) |
-| Pool controller | pyscript | not yet (library only) |
-| Climate controller | pyscript | not yet (library only) |
+| Solar controller | pyscript | **shadow** (from 0.3) |
+| Pool controller | pyscript | **shadow** (from 0.3) |
+| Climate (comfort) controller | pyscript | **shadow** (from 0.3) |
+| PV nowcast | pyscript | **shadow** (from 0.3) |
 
 ### Shadow mode (version 0.1)
 
@@ -72,6 +73,26 @@ entry, never shown back, and an empty answer keeps the stored one.
 The entity ids and attributes are those of the pyscript version, so the battery cost automation and the energy balance
 read them unchanged.
 
+### Controllers in shadow (version 0.3)
+
+Comfort, pool, solar and the PV nowcast run in the integration next to their pyscript versions, from the same states and
+the same logic (`logic/`). They **write nothing**; the only service call is `weather.get_forecasts` (a read, for the cooling
+model). When a pyscript controller publishes its sensor, the integration decides at that moment and compares; a difference
+that lasts is one episode (field, both values, from/to). Without a fresh pyscript sensor a controller runs on its own timer
+(comfort and pool 30 s, solar 15 min, nowcast 15 s), so the sensors keep working once pyscript is off.
+
+| Sensor | State | Compared with pyscript |
+|---|---|---|
+| `sensor.house_energy_comfort_controller` | Rooms wanting heat/cool | per room: want, mode, setpoint, action; announced kWh |
+| `sensor.house_energy_pool_controller` | off / circulating / heating | pump and heat requests, actions, must-run, run hours, announced kWh |
+| `sensor.house_energy_solar_controller` | Planned grid-charge cutoff % | target SOC, charge power, baseline and announced kWh; the 23:50 forecast correction |
+| `sensor.house_energy_pv_nowcast` | Expected PV Wh next quarter-hour | expected Wh (5 % / 10 Wh), clearness (0.03) |
+
+Each has `shadow_status`, `shadow_checks`, `shadow_agreeing` (recorded) and `shadow` (differences and recent episodes);
+`sensor.house_energy_shadow_agreement` lists all of them under `controllers`. The recorder (hourly statistics, the pool
+pump's history) is read as pyscript reads it. The allocator and the supply stack still use pyscript's PV nowcast and the
+pyscript controllers' requests until the switch-over.
+
 ### Allocator fixes in 0.2 (also made in the pyscript allocator, so the shadow comparison stays like for like)
 
 - A change of a request's sources or ceiling triggers a new decision (before: only `want` and the controller did).
@@ -83,8 +104,8 @@ read them unchanged.
 
 1. **Run in shadow for about a day.** When `intervals_agreeing` equals `intervals_compared` (apart from restarts), the
    integration takes over: it writes the grants and the pyscript allocator, balance and supply stack are switched off.
-2. **The controllers follow one at a time, each in shadow first:** Solar, then Pool, then Climate.
-   - Each becomes a config sub-entry with real entities (switches, numbers, selects) and an options flow.
+2. **The controllers run in shadow (0.3) for a day**, then go live with the owner's approval (all at once or one by one).
+   - Later each can become a config sub-entry with real entities (switches, numbers, selects) and an options flow.
    - Requests and grants are then passed in-process instead of through `sensor.load_state_*` attributes.
 3. **The YAML device scripts stay for now** (`load_start_climate`, `pool_*_start/stop` with the interlock), so that
    manual use stays safe whoever calls them.

@@ -57,6 +57,9 @@ DEFAULT_DEVICE_ID = "shellypro3em-0cb815fd71a4"
 EMDATA_LIVE_POWER = {"grid": "sensor.grid_shelly_energy_meter_power", "ac": "sensor.air_conditioner_shelly_energy_meter_power",
                      "inverters": None}
 
+NOWCAST_TICK_S = 15
+CONTROLLER_TICK_S = 30
+SOLAR_TICK_S = 900
 BALANCE_TICK_S = 15
 ALLOCATOR_TICK_S = 5
 DECISION_LEAD_S = 10
