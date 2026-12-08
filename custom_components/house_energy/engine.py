@@ -11,15 +11,19 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from . import const as c
+from .db import Database
+from .emdata import EmDataIngest
 from .logic import INTERVAL
-from .logic.allocation import H, Request, allocate, group_share_w, need_wh
+from .logic.allocation import H, Request, allocate, group_share_w, group_source, need_wh
 from .logic.balance import EnergyBalance, iso
+from .logic.emdata import IntervalAccounting
 from .logic.stack import StackInputs, build, consumption_w, tou_sign
 from .logic.tracker import PowerTracker
 
@@ -35,8 +39,16 @@ def _num(state: State | None, default: float | None = None) -> float | None:
 
 
 class Engine:
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, options: dict | None = None) -> None:
         self.hass = hass
+        options = options or {}
+        self.emdata: EmDataIngest | None = None
+        if options.get(c.OPT_EMDATA):
+            dsn = (options.get(c.OPT_DSN) or "").strip()
+            db = Database(dsn) if options.get(c.OPT_LOGGING) and dsn else None
+            self.emdata = EmDataIngest(hass, options.get(c.OPT_HOST) or c.DEFAULT_HOST,
+                                       options.get(c.OPT_DEVICE_ID) or c.DEFAULT_DEVICE_ID, IntervalAccounting(), db,
+                                       self._emdata_changed)
         self.balance = EnergyBalance()
         self.tracker = PowerTracker()
         self.stack: tuple[float | None, dict] = (None, {})
@@ -68,7 +80,13 @@ class Engine:
 
     # ---- lifecycle
     @callback
-    def start(self) -> None:
+    def _emdata_changed(self) -> None:
+        async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
+
+    @callback
+    def start(self, entry: ConfigEntry | None = None) -> None:
+        if self.emdata is not None and entry is not None:
+            self.emdata.start(entry)
         now = self.now()
         self.balance.advance(now)
         for key, eid in c.BALANCE_SOURCES.items():
@@ -102,6 +120,8 @@ class Engine:
     @callback
     def _balance_tick(self, _now: datetime | None = None) -> None:
         try:
+            if self.emdata is not None:
+                self.emdata.tick(self.now())
             self.balance.advance(self.now(), self._annotate)
             self.stack = self.build_stack(self.now())
             if self.balance.last is not None:
@@ -147,15 +167,20 @@ class Engine:
             return s.state not in ("off", "unavailable", "unknown")
         return s.state == "on"
 
-    @staticmethod
-    def _power_source(key: str, d: dict) -> tuple[str | None, str | None]:
+    def _power_source(self, key: str, d: dict) -> tuple[str | None, str | None]:
+        """(tracking source, power entity). A shared meter is tracked per set of members that are on, so its mean is
+        never split over members that were not running while it was measured."""
         if key == "battery_grid_charge":
             return BALANCE_SRC, None
         links = d.get("links") or {}
         if links.get("power"):
             return links["power"], links["power"]
-        if links.get("power_shared"):
-            return "group:" + links["power_shared"], links["power_shared"]
+        meter = links.get("power_shared")
+        if meter:
+            on = [k for k in c.LOADS if k != "battery_grid_charge"
+                  and ((self.load_data(k).get("links") or {}).get("power_shared") == meter)
+                  and self._is_on(self.load_data(k))]
+            return group_source(meter, on), meter
         return None, None
 
     def _sample_power(self, src: str, entity: str | None) -> float | None:
@@ -245,7 +270,7 @@ class Engine:
         out = []
         for k in c.LOADS:
             r = self.load_data(k).get("request") or {}
-            out.append((k, bool(r.get("want")), r.get("controller")))
+            out.append((k, bool(r.get("want")), r.get("controller"), tuple(r.get("sources") or ()), r.get("ceiling")))
         return tuple(out)
 
     @callback

@@ -45,6 +45,18 @@ GRID_CHARGE_ON_W = 50  # battery_grid_charge counts as running only while grid_t
 PYSCRIPT_ALLOCATOR = "sensor.energy_allocator"
 PYSCRIPT_BALANCE_LAST = "sensor.energy_balance_last_interval"
 
+# Shelly Pro 3EM EMData (options; the database DSN is stored in the config entry options, never in this repository)
+OPT_EMDATA = "emdata_enabled"
+OPT_HOST = "shelly_host"
+OPT_DEVICE_ID = "shelly_device_id"
+OPT_LOGGING = "database_logging"
+OPT_DSN = "database_dsn"
+DEFAULT_HOST = "192.168.2.7"
+DEFAULT_DEVICE_ID = "shellypro3em-0cb815fd71a4"
+# live power per channel name, to bridge the minutes not yet reported
+EMDATA_LIVE_POWER = {"grid": "sensor.grid_shelly_energy_meter_power", "ac": "sensor.air_conditioner_shelly_energy_meter_power",
+                     "inverters": None}
+
 BALANCE_TICK_S = 15
 ALLOCATOR_TICK_S = 5
 DECISION_LEAD_S = 10

@@ -1,13 +1,19 @@
 {
   "domain": "house_energy",
   "name": "House energy",
+  "after_dependencies": [
+    "shelly"
+  ],
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://github.com/jochenvg/ha-house-energy",
   "integration_type": "service",
-  "iot_class": "calculated",
+  "iot_class": "local_push",
   "issue_tracker": "https://github.com/jochenvg/ha-house-energy/issues",
-  "requirements": [],
+  "requirements": [
+    "aioshelly>=14.0",
+    "asyncpg>=0.29"
+  ],
   "single_config_entry": true,
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
