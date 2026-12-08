@@ -37,8 +37,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
         if engine.settings.needs_import:
             await engine.settings.async_import()
             async_dispatcher_send(hass, SIGNAL_SETTINGS)
-        if async_seed(hass, entry):
-            engine.set_devices(devices_of(entry))
+        engine.seeding = True  # the devices are added one by one: do not check (and warn about) a partial set
+        try:
+            async_seed(hass, entry)
+        finally:
+            engine.seeding = False
+        engine.set_devices(devices_of(entry))
 
     if hass.state is CoreState.running:
         await _start()
@@ -56,7 +60,7 @@ async def _entry_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> 
     engine = entry.runtime_data
     if dict(entry.options) != engine.options:
         await hass.config_entries.async_reload(entry.entry_id)
-    else:
+    elif not engine.seeding:
         engine.set_devices(devices_of(entry))
 
 

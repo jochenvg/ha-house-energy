@@ -34,8 +34,9 @@ def by_key(entry: MockConfigEntry) -> dict:
     return {s.unique_id: s for s in entry.subentries.values()}
 
 
-async def test_seeded_devices_and_order(hass: HomeAssistant) -> None:
+async def test_seeded_devices_and_order(hass: HomeAssistant, caplog) -> None:
     entry = await setup(hass)
+    assert "inconsistent" not in caplog.text  # no warning about the partial set while seeding
     subs = by_key(entry)
     assert set(subs) == {d["key"] for d in HOUSE} and entry.data["seeded"]
     assert subs["pool_pump"].data["priority"] == 7 and subs["pool_heat_pump"].data["priority"] == 1

@@ -55,6 +55,7 @@ class Engine:
         self.settings = SettingsStore(hass)
         self.devices: dict[str, Device] = {}
         self.device_errors: list[tuple[str, str]] = []
+        self.seeding = False
         self.emdata: EmDataIngest | None = None
         if options.get(c.OPT_EMDATA):
             dsn = (options.get(c.OPT_DSN) or "").strip()
