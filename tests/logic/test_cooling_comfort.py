@@ -1,8 +1,7 @@
 import pytest
-from conftest import local
-
-from house_energy import comfort as c
-from house_energy.cooling import K_DEFAULT, learn_k, outdoor_at, project
+from helpers import local
+from logic import comfort as c
+from logic.cooling import K_DEFAULT, learn_k, outdoor_at, project
 
 
 def night_stats(k, tz, ac_w=0.0, nights=2, t_room=20.0, t_out=8.0):

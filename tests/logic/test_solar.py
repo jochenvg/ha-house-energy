@@ -1,10 +1,9 @@
 from datetime import date
 
 import pytest
-from conftest import local
-
-from house_energy import solar
-from house_energy.solar import (
+from helpers import local
+from logic import solar
+from logic.solar import (
     INV_EFF,
     PlanInputs,
     baseline_profile,

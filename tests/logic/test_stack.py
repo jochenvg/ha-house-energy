@@ -1,7 +1,6 @@
 import pytest
-from conftest import local
-
-from house_energy.stack import PF_ASSUMED, StackInputs, build, consumption_w, tou_sign
+from helpers import local
+from logic.stack import PF_ASSUMED, StackInputs, build, consumption_w, tou_sign
 
 # Huawei TOU as configured: charge 22-08, discharge 08-22, every day
 PERIODS = {

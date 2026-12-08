@@ -1,0 +1,50 @@
+"""Constants: the house's entity ids, as used by the pyscript version (ha/pyscript)."""
+
+from __future__ import annotations
+
+DOMAIN = "house_energy"
+SIGNAL_UPDATE = f"{DOMAIN}_update"
+
+# energy balance sources (logic.balance KEYS)
+BALANCE_SOURCES = {
+    "grid": "sensor.grid_shelly_energy_meter_power",
+    "inv_ac": "sensor.inverters_active_power",
+    "pv": "sensor.inverters_input_power",
+    "bat": "sensor.batteries_charge_discharge_power",
+}
+GRID_LAST_NET = "sensor.grid_interval_last_net_wh"  # the meter's own net per quarter-hour (comparison only)
+
+# supply stack inputs
+PV_NEXT_INTERVAL = "sensor.pv_expected_next_interval_wh"  # still published by pyscript (apps/pv_nowcast.py)
+TOU_PERIODS = "sensor.batteries_tou_charging_and_discharging_periods"
+SOC = "sensor.batteries_state_of_capacity"
+EOD_SOC = "number.batteries_end_of_discharge_soc"
+CAPACITY = "sensor.batteries_rated_capacity"
+MAX_DISCHARGE = "number.batteries_maximum_discharging_power"
+ROUND_TRIP = "input_number.battery_round_trip_efficiency"
+GRID_THRESHOLD = "sensor.overload_level1_threshold"
+VOLTAGE = "sensor.grid_shelly_energy_meter_voltage"
+PRICE_SURPLUS = "input_number.price_surplus_eur_kwh"
+PRICE_BATTERY = "sensor.energy_price_battery_delivered"
+PRICE_GRID_NEXT = "sensor.energy_price_grid_next_interval"
+
+# allocator: managed loads -> default controller
+LOADS = {
+    "bedroom_1_ac": "comfort", "bedroom_2_ac": "comfort", "bedroom_3_ac": "comfort", "bedroom_4_ac": "comfort",
+    "lounge_1_ac": "comfort", "pool_pump": "pool", "pool_heat_pump": "pool", "battery_grid_charge": "solar",
+}
+LOAD_STATE = "sensor.load_state_{}"
+PRIORITY = "input_number.load_priority_{}"
+CEILING = "input_number.{}_price_ceiling"
+CONTROLLER_ENABLED = "input_boolean.{}_controller_enabled"
+ENFORCE = "input_boolean.energy_allocator_enforce"
+DEFAULT_PRIORITY = 5
+GRID_CHARGE_ON_W = 50  # battery_grid_charge counts as running only while grid_to_battery exceeds this
+
+# the running pyscript allocator, compared against in shadow mode
+PYSCRIPT_ALLOCATOR = "sensor.energy_allocator"
+PYSCRIPT_BALANCE_LAST = "sensor.energy_balance_last_interval"
+
+BALANCE_TICK_S = 15
+ALLOCATOR_TICK_S = 5
+DECISION_LEAD_S = 10

@@ -1,0 +1,3 @@
+# Home Assistant test harness (pins homeassistant; the newest release lags the deployed HA by a release or two)
+pytest-homeassistant-custom-component==0.13.375
+ruff
