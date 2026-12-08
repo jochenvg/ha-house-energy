@@ -1,0 +1,339 @@
+# Safe climate start/stop primitive (PLAN.md, "Safe AC start/stop primitive").
+#
+# script.load_start_climate(key, by, reason, hvac_mode, temperature, fan_mode, check_budget=true)
+#   The ONLY way automations should start or re-set a managed AC. In order:
+#   1. checks the control entity is a reachable climate entity and the requested values are valid
+#      (hvac_mode supported and not 'off'; temperature rounded to the device step and within min/max; fan supported);
+#   2. budget (only when the AC is currently off and check_budget): grid import current + the peaks of other loads
+#      started by an automation in the last 10 minutes and still running (not yet at full power) + the load's own
+#      measured peak (data.profile.peak_w / (volts x PF), from sensor.overload_level1_threshold) must fit under the
+#      level 1 threshold; if not, it refuses (no registration, nothing commanded). This also covers the Bedroom 1+2
+#      pair started one after the other (1460 + 1400 W reserved, more than the measured pair peak of 2540 W);
+#   3. script.load_start (bars, the manual-run rule, registration as `by`);
+#   4. commands hvac_mode FIRST, then temperature, then fan_mode (some units, e.g. the lounge AC, ignore a combined
+#      mode+temperature call), each verified with up to 3 tries of 20 s;
+#   5. records start.settings and returns {ok, ...}; on failure a persistent notification is raised.
+#
+# script.load_stop_climate(key, by, reason, force=false)
+#   Switches the AC off and verifies it (3 tries of 20 s). Refuses to stop a load that is running as a MANUAL load
+#   unless force=true: only the user or the shedder end a manual run (force is reserved for decided cases such as a
+#   check-out reset). The start classifier clears start.by when the AC goes off; this script records `stop`.
+
+script:
+  load_start_climate:
+    alias: "Load start climate (safe AC start)"
+    description: >-
+      Safe AC start/re-set: validate, budget check (from off), load_start (bars, manual rule, registration), then
+      hvac_mode -> temperature -> fan_mode, each verified with retries. Returns {ok, reason, ...}.
+    # queued (2026-12-08, owner): parallel starts each passed the budget check before the others were registered
+    # (live comfort test); serialised, every start sees the previous ones' registrations and peak reservations
+    mode: queued
+    max: 10
+    icon: mdi:air-conditioner
+    fields:
+      key:
+        required: true
+        selector:
+          text:
+      by:
+        required: true
+        selector:
+          text:
+      reason:
+        required: false
+        selector:
+          text:
+      hvac_mode:
+        required: true
+        selector:
+          select:
+            options: [heat, cool, dry, fan_only, auto, heat_cool]
+      temperature:
+        required: false
+        selector:
+          number:
+            min: 5
+            max: 35
+            step: 0.5
+      fan_mode:
+        required: false
+        selector:
+          text:
+      check_budget:
+        required: false
+        default: true
+        selector:
+          boolean:
+    sequence:
+      - variables:
+          sid: "{{ 'sensor.load_state_' ~ key }}"
+          d: "{{ state_attr(sid, 'data') or {} }}"
+          ctrl: "{{ (d.get('links') or {}).get('control') or '' }}"
+          was_on: "{{ ctrl != '' and states(ctrl) not in ['off', 'unavailable', 'unknown'] }}"
+          step: "{{ state_attr(ctrl, 'target_temp_step') | float(0.5) if ctrl else 0.5 }}"
+          tmin: "{{ state_attr(ctrl, 'min_temp') | float(0) if ctrl else 0 }}"
+          tmax: "{{ state_attr(ctrl, 'max_temp') | float(99) if ctrl else 99 }}"
+          temp: >-
+            {{ (((temperature | float) / step) | round(0) * step) if temperature is defined and temperature is not none
+               else none }}
+          fan: "{{ fan_mode if fan_mode is defined and fan_mode not in [none, ''] else none }}"
+          invalid: >-
+            {% if not ctrl.startswith('climate.') %}no climate control link
+            {% elif states(ctrl) in ['unavailable', 'unknown'] %}{{ ctrl }} is {{ states(ctrl) }}
+            {% elif hvac_mode not in (state_attr(ctrl, 'hvac_modes') or []) or hvac_mode == 'off' %}hvac_mode {{ hvac_mode }} not supported
+            {% elif temp is not none and (temp < tmin or temp > tmax) %}temperature {{ temp }} outside {{ tmin }}-{{ tmax }}
+            {% elif fan is not none and fan not in (state_attr(ctrl, 'fan_modes') or []) %}fan_mode {{ fan }} not supported
+            {% endif %}
+      - if:
+          - condition: template
+            value_template: "{{ invalid | trim != '' }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "{{ invalid | trim }}"
+          - stop: "Invalid request"
+            response_variable: result
+      # 2. budget, only when starting from off
+      - variables:
+          peak_w: "{{ (d.get('profile') or {}).get('peak_w') | float(1500) }}"
+          volts: "{{ state_attr('sensor.overload_level1_threshold', 'volts') | float(230) }}"
+          pf: "{{ state_attr('sensor.overload_level1_threshold', 'power_factor') | float(0.95) }}"
+          peak_a: "{{ peak_w / (volts * pf) }}"
+          # pending starts: other loads started by an automation in the last 10 minutes that are still running may not
+          # have reached their peak yet (ACs ramp for 6-12 min), so their peak is reserved as well
+          reserved_a: >-
+            {% set ns = namespace(a=0) %}
+            {% for st in states.sensor if st.entity_id.startswith('sensor.load_state_') and st.attributes.get('key') != key %}
+              {% set dd = st.attributes.get('data') or {} %}
+              {% set s = dd.get('start') or {} %}
+              {% set c = (dd.get('links') or {}).get('control') %}
+              {% if s.get('by') not in [none, '', 'manual'] and s.get('at')
+                    and (now() - as_datetime(s.get('at'))).total_seconds() < 600
+                    and c and states(c) not in ['off', 'unavailable', 'unknown'] %}
+                {% set ns.a = ns.a + ((dd.get('profile') or {}).get('peak_w') | float(1500)) / (volts * pf) %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.a }}
+          cur: "{{ states('sensor.overload_grid_import_current') | float(none) }}"
+          thr: "{{ states('sensor.overload_level1_threshold') | float(none) }}"
+          room: "{{ cur is not none and thr is not none and (cur + reserved_a + peak_a) <= thr }}"
+      - if:
+          - condition: template
+            value_template: "{{ (check_budget | default(true)) and not was_on and not room }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: >-
+                  no room: {{ cur }} A import + {{ reserved_a | round(1) }} A reserved for recent starts
+                  + {{ peak_a | round(1) }} A peak ({{ peak_w | round(0) }} W) > {{ thr }} A threshold
+          - stop: "No budget"
+            response_variable: result
+      # 3. bars, manual rule, registration
+      - action: script.load_start
+        data:
+          key: "{{ key }}"
+          by: "{{ by }}"
+          reason: "{{ reason | default('') }}"
+        response_variable: gate
+      - if:
+          - condition: template
+            value_template: "{{ not gate.allowed }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "{{ 'running as a manual load' if gate.get('manual') else 'barred: ' ~ (gate.bars | join(', ')) }}"
+          - stop: "Refused by load_start"
+            response_variable: result
+      # 4. mode first, then temperature, then fan; each verified
+      - repeat:
+          sequence:
+            - action: climate.set_hvac_mode
+              target:
+                entity_id: "{{ ctrl }}"
+              data:
+                hvac_mode: "{{ hvac_mode }}"
+              continue_on_error: true
+            - wait_template: "{{ is_state(ctrl, hvac_mode) }}"
+              timeout: "00:00:20"
+              continue_on_timeout: true
+          until:
+            - condition: template
+              value_template: "{{ is_state(ctrl, hvac_mode) or repeat.index >= 3 }}"
+      - if:
+          - condition: template
+            value_template: "{{ temp is not none and is_state(ctrl, hvac_mode) }}"
+        then:
+          - repeat:
+              sequence:
+                - action: climate.set_temperature
+                  target:
+                    entity_id: "{{ ctrl }}"
+                  data:
+                    temperature: "{{ temp }}"
+                  continue_on_error: true
+                - wait_template: "{{ ((state_attr(ctrl, 'temperature') | float(-99)) - temp) | abs < 0.01 }}"
+                  timeout: "00:00:20"
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: >-
+                    {{ ((state_attr(ctrl, 'temperature') | float(-99)) - temp) | abs < 0.01 or repeat.index >= 3 }}
+      - if:
+          - condition: template
+            value_template: "{{ fan is not none and is_state(ctrl, hvac_mode) }}"
+        then:
+          - repeat:
+              sequence:
+                - action: climate.set_fan_mode
+                  target:
+                    entity_id: "{{ ctrl }}"
+                  data:
+                    fan_mode: "{{ fan }}"
+                  continue_on_error: true
+                - wait_template: "{{ is_state_attr(ctrl, 'fan_mode', fan) }}"
+                  timeout: "00:00:20"
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: "{{ is_state_attr(ctrl, 'fan_mode', fan) or repeat.index >= 3 }}"
+      # 5. verify, record, respond
+      - variables:
+          ok_mode: "{{ is_state(ctrl, hvac_mode) }}"
+          ok_temp: "{{ temp is none or ((state_attr(ctrl, 'temperature') | float(-99)) - temp) | abs < 0.01 }}"
+          ok_fan: "{{ fan is none or is_state_attr(ctrl, 'fan_mode', fan) }}"
+          all_ok: "{{ ok_mode and ok_temp and ok_fan }}"
+      - action: script.load_state_set
+        continue_on_error: true
+        data:
+          key: "{{ key }}"
+          patch: >-
+            {{ {'start': {'settings': {'hvac_mode': hvac_mode, 'temperature': temp, 'fan_mode': fan},
+                          'settings_at': now().isoformat(), 'settings_ok': all_ok}} }}
+      - action: logbook.log
+        data:
+          name: "Load start climate"
+          message: >-
+            {{ key }} by {{ by }}: {{ hvac_mode }}{{ ' ' ~ temp ~ ' C' if temp is not none else '' }}{{ ' fan ' ~ fan if fan else '' }}
+            {{ 'OK' if all_ok else 'FAILED (mode ' ~ ok_mode ~ ', temperature ' ~ ok_temp ~ ', fan ' ~ ok_fan ~ ')' }}
+            ({{ reason | default('') }})
+      - if:
+          - condition: template
+            value_template: "{{ not all_ok }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              title: "AC start failed: {{ key }}"
+              message: >-
+                {{ by }} asked {{ ctrl }} for {{ hvac_mode }}{{ ' ' ~ temp ~ ' C' if temp is not none else '' }}.
+                Now: {{ states(ctrl) }}, setpoint {{ state_attr(ctrl, 'temperature') }}, fan {{ state_attr(ctrl, 'fan_mode') }}.
+              notification_id: "load_start_climate_failed_{{ key }}"
+      - variables:
+          result:
+            ok: "{{ all_ok }}"
+            reason: "{{ 'ok' if all_ok else 'device did not accept all settings' }}"
+            state: "{{ states(ctrl) }}"
+            temperature: "{{ state_attr(ctrl, 'temperature') }}"
+            fan_mode: "{{ state_attr(ctrl, 'fan_mode') }}"
+      - stop: "Done"
+        response_variable: result
+
+  load_stop_climate:
+    alias: "Load stop climate (safe AC stop)"
+    description: >-
+      Switch a managed AC off with verification (3 tries). Refuses a running MANUAL load unless force=true.
+      Returns {ok, reason, state}.
+    mode: parallel
+    max: 10
+    icon: mdi:air-conditioner-off
+    fields:
+      key:
+        required: true
+        selector:
+          text:
+      by:
+        required: true
+        selector:
+          text:
+      reason:
+        required: false
+        selector:
+          text:
+      force:
+        required: false
+        default: false
+        selector:
+          boolean:
+    sequence:
+      - variables:
+          d: "{{ state_attr('sensor.load_state_' ~ key, 'data') or {} }}"
+          ctrl: "{{ (d.get('links') or {}).get('control') or '' }}"
+          manual_run: >-
+            {{ ctrl != '' and states(ctrl) not in ['off', 'unavailable', 'unknown']
+               and ((d.get('start') or {}).get('by')) == 'manual' }}
+      - if:
+          - condition: template
+            value_template: "{{ not ctrl.startswith('climate.') }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "no climate control link"
+          - stop: "Invalid"
+            response_variable: result
+      - if:
+          - condition: template
+            value_template: "{{ manual_run and not (force | default(false)) }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "running as a manual load (only the user or the shedder end a manual run)"
+                state: "{{ states(ctrl) }}"
+          - stop: "Manual run"
+            response_variable: result
+      - repeat:
+          sequence:
+            - action: climate.turn_off
+              target:
+                entity_id: "{{ ctrl }}"
+              continue_on_error: true
+            - wait_template: "{{ is_state(ctrl, 'off') }}"
+              timeout: "00:00:20"
+              continue_on_timeout: true
+          until:
+            - condition: template
+              value_template: "{{ is_state(ctrl, 'off') or repeat.index >= 3 }}"
+      - variables:
+          off_ok: "{{ is_state(ctrl, 'off') }}"
+      - action: script.load_state_set
+        continue_on_error: true
+        data:
+          key: "{{ key }}"
+          patch: >-
+            {{ {'stop': {'by': by, 'at': now().isoformat(), 'reason': reason | default(''), 'verified': off_ok,
+                         'forced_manual': manual_run}} }}
+      - action: logbook.log
+        data:
+          name: "Load stop climate"
+          message: >-
+            {{ key }} by {{ by }}: {{ 'switched off' if off_ok else 'did NOT switch off' }}
+            {{ '(forced stop of a manual run)' if manual_run else '' }} ({{ reason | default('') }})
+      - if:
+          - condition: template
+            value_template: "{{ not off_ok }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              title: "AC stop failed: {{ key }}"
+              message: "{{ by }} could not switch {{ ctrl }} off after 3 attempts (now {{ states(ctrl) }})."
+              notification_id: "load_stop_climate_failed_{{ key }}"
+      - variables:
+          result:
+            ok: "{{ off_ok }}"
+            reason: "{{ 'ok' if off_ok else 'device did not switch off' }}"
+            state: "{{ states(ctrl) }}"
+      - stop: "Done"
+        response_variable: result

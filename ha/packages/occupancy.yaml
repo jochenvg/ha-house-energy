@@ -1,0 +1,169 @@
+# House occupancy (see PLAN.md). binary_sensor.house_occupancy is ON when input_boolean.house_occupied is ON
+# or any listed entity had a real state change (not from/to unavailable/unknown, not attribute-only) in the last 24 h.
+# Sources: indoor doors/windows, indoor motion, lights, fans, blinds. EXCLUDED on purpose: outdoor camera detections
+# (binary_sensor.vv35_*, *_faked), the *_x room sensors (they include climate, i.e. automated ACs), ALL outdoor lights
+# (members of light.front_garden and light.back_garden, terrace lights, vv35 floodlights) and the Wi-Fi AP status LEDs
+# (*_ap_led). light.pool_room is kept (pool house interior). Groups are left out (their members are listed).
+# Gates COUNT as early warning of arrival: cover.vehicle_gate_opener, and for the pedestrian gate its three command relays
+# (switch.front_garden_pedestrian_gate_open/close/stop; cover.front_garden_pedestrian_gate_opener itself is permanently
+# unknown and cannot report anything). The Nuki front door lock (lock.nuki_vv35_front_door_lock) COUNTS: an unlock is a
+# sure sign of arrival. A change to or from unavailable/unknown never counts for any source.
+# MAINTENANCE: label every source entity `occupancy_source`; binary_sensor.house_occupancy_sources_drift turns on when
+# the label and the list below (anchor occ_sources) disagree. Then edit the list (and build copy).
+# New devices are NOT picked up automatically: regenerate the list (build/occupancy.yaml source list).
+# Consumers must treat `unknown`/`unavailable` as OCCUPIED. last_activity is restored across restarts; on first
+# creation it is initialised to "now" (assume occupied for the first 24 h).
+template:
+  - triggers:
+      - trigger: state
+        id: activity
+        entity_id: &occ_sources
+          - binary_sensor.basement_door
+          - binary_sensor.bathroom_3_window
+          - binary_sensor.bedroom_1_ensuite_window
+          - binary_sensor.bedroom_1_terrace_door
+          - binary_sensor.bedroom_1_window
+          - binary_sensor.bedroom_2_ensuite_window
+          - binary_sensor.bedroom_2_terrace_door
+          - binary_sensor.bedroom_2_window
+          - binary_sensor.bedroom_3_left_window
+          - binary_sensor.bedroom_3_right_window
+          - binary_sensor.bedroom_3_window
+          - binary_sensor.bedroom_4_back_door
+          - binary_sensor.bedroom_4_left_window
+          - binary_sensor.bedroom_4_right_window
+          - binary_sensor.bedroom_4_window
+          - binary_sensor.front_door
+          - binary_sensor.internal_door
+          - binary_sensor.kitchen_1_window
+          - binary_sensor.lounge_1_left_window
+          - binary_sensor.lounge_1_middle_window
+          - binary_sensor.lounge_1_right_window
+          - binary_sensor.lounge_1_window
+          - binary_sensor.nuki_vv35_front_door_door_open
+          - binary_sensor.pool_house_door
+          - binary_sensor.storage_door
+          - binary_sensor.toilet_window
+          - binary_sensor.bathroom_3_motion
+          - binary_sensor.bedroom_1_ensuite_motion
+          - binary_sensor.bedroom_1_motion
+          - binary_sensor.bedroom_2_ensuite_motion
+          - binary_sensor.bedroom_2_motion
+          - binary_sensor.bedroom_3_motion
+          - binary_sensor.bedroom_4_motion
+          - binary_sensor.hallway_2_entrance_motion
+          - binary_sensor.kitchen_1_motion
+          - binary_sensor.lounge_1_motion
+          - binary_sensor.storage_motion
+          - binary_sensor.toilet_motion
+          - light.bathroom_3_mirror
+          - light.bedroom_1_ceiling
+          - light.bedroom_1_ensuite_ceiling
+          - light.bedroom_1_ensuite_mirror
+          - light.bedroom_2_ceiling
+          - light.bedroom_2_ensuite_ceiling
+          - light.bedroom_2_ensuite_mirror
+          - light.bedroom_3_ceiling
+          - light.bedroom_4_ceiling
+          - light.hallway_2_ceiling
+          - light.hallway_2_entrance
+          - light.hallway_hallway_2_stairs_2_basement_door
+          - light.kitchen_1_ceiling
+          - light.lounge_1_chandelier
+          - light.lounge_1_dining_table
+          - light.lounge_1_hallway
+          - light.lounge_1_wall
+          - light.pool_room
+          - light.sanitana_eden
+          - light.staircase_1_2
+          - light.staircase_3
+          - light.storage_cupboard
+          - light.storage_under_stairs
+          - light.toilet_ceiling
+          - light.toilet_mirror
+          - light.tumble_dryer_drum_light
+          - fan.bathroom_3
+          - fan.bedroom_1_ceiling
+          - fan.bedroom_1_ensuite_fan
+          - fan.bedroom_2_ceiling
+          - fan.bedroom_3
+          - fan.bedroom_4
+          - fan.hallway_2
+          - fan.kitchen_1
+          - fan.lounge_1_dining_table
+          - fan.toilet
+          - cover.bathroom_3
+          - cover.bedroom_1_blind
+          - cover.bedroom_2_blind
+          - cover.bedroom_3_blind
+          - cover.bedroom_4_blind
+          - cover.hallway_2
+          - cover.kitchen_1_blind
+          - cover.lounge_1_blind_1
+          - cover.lounge_1_blind_2
+          - cover.lounge_1_blind_3
+          - cover.storage
+          - cover.toilet
+          - cover.vehicle_gate_opener
+          - switch.front_garden_pedestrian_gate_open
+          - switch.front_garden_pedestrian_gate_close
+          - switch.front_garden_pedestrian_gate_stop
+          - lock.nuki_vv35_front_door_lock
+        not_from:
+          - unavailable
+          - unknown
+        not_to:
+          - unavailable
+          - unknown
+      - trigger: state
+        id: manual
+        entity_id: input_boolean.house_occupied
+      - trigger: time_pattern
+        id: tick
+        minutes: "/5"
+      - trigger: homeassistant
+        id: start
+        event: start
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.id != 'activity' or trigger.from_state.state != trigger.to_state.state }}"
+    binary_sensor:
+      - name: "House occupancy"
+        unique_id: house_occupancy
+        device_class: occupancy
+        state: >-
+          {% set prev = this.attributes.get('last_activity') if this is not none else none %}
+          {% set last = now().isoformat() if (trigger.id == 'activity' or not prev) else prev %}
+          {{ is_state('input_boolean.house_occupied', 'on')
+             or (now() - as_datetime(last)).total_seconds() < 86400 }}
+        attributes:
+          last_activity: >-
+            {% set prev = this.attributes.get('last_activity') if this is not none else none %}
+            {{ now().isoformat() if (trigger.id == 'activity' or not prev) else prev }}
+          last_activity_entity: >-
+            {% if trigger.id == 'activity' %}{{ trigger.entity_id }}{% elif this is not none %}{{ this.attributes.get('last_activity_entity', '') }}{% endif %}
+          manual: "{{ is_state('input_boolean.house_occupied', 'on') }}"
+  # Drift check: label `occupancy_source` vs the trigger list above (same YAML anchor, one copy of the list).
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: entity_registry_updated
+      - trigger: event
+        event_type: event_template_reloaded
+    variables:
+      listed: *occ_sources
+    binary_sensor:
+      - name: "House occupancy sources drift"
+        unique_id: house_occupancy_sources_drift
+        device_class: problem
+        state: >-
+          {% set lab = label_entities('occupancy_source') %}
+          {{ (lab | reject('in', listed) | list | length > 0) or (listed | reject('in', lab) | list | length > 0) }}
+        attributes:
+          labelled_not_listed: >-
+            {{ label_entities('occupancy_source') | reject('in', listed) | list }}
+          listed_not_labelled: >-
+            {% set lab = label_entities('occupancy_source') %}{{ listed | reject('in', lab) | list }}

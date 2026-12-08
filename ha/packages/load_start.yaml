@@ -1,0 +1,175 @@
+# Load start registration and classification (see PLAN.md, component 1, "manual vs automation starts").
+#
+# script.load_start(key, by, reason, register=true)
+#   Every automation that starts a managed load calls this FIRST, with response_variable, and only commands the
+#   device if the response says allowed. It refuses (allowed: false) while any bar on the load is set
+#   (bars.<writer> non-null). With register=true it writes start = {by, at, reason} so the classifier can attribute
+#   the following off -> on to that automation. register=false only checks the bars (e.g. before powering a mains).
+#   It also refuses (allowed: false, manual: true) while the load is RUNNING as a manual load: automations never take
+#   over a manual run; it stays manual until the device is switched off (by the user or by the shedder).
+#
+# automation.load_start_classifier
+#   When a load's control entity goes off -> on it sets start.by: a registration by an automation within the last
+#   2 minutes keeps that owner; otherwise 'automation' if the change carries an automation context (parent_id),
+#   otherwise 'manual' (HA user, IR remote, wall button, device-side change). On -> off sets start.by to null.
+#   Battery grid charging is not classified (automation-started by definition).
+#   The trigger list is static: if a control entity is renamed, update it here (the links themselves are relinked).
+
+script:
+  load_start:
+    alias: "Load start (register and check bars)"
+    description: >-
+      Call before starting a managed load, with response_variable. Returns {allowed, bars}. Refuses while any bar
+      on the load is set. register=true records start = {by, at, reason} for the start classifier.
+    mode: parallel
+    max: 20
+    icon: mdi:play-circle-outline
+    fields:
+      key:
+        name: Load key
+        required: true
+        selector:
+          text:
+      by:
+        name: Started by (automation key)
+        required: true
+        selector:
+          text:
+      reason:
+        name: Reason
+        required: false
+        selector:
+          text:
+      register:
+        name: Register the start
+        required: false
+        default: true
+        selector:
+          boolean:
+    sequence:
+      - variables:
+          sensor_id: "{{ 'sensor.load_state_' ~ key }}"
+          bars: "{{ ((state_attr(sensor_id, 'data') or {}).get('bars') or {}) }}"
+          active: >-
+            {% set ns = namespace(l=[]) %}
+            {% for k, v in bars.items() if v %}{% set ns.l = ns.l + [k] %}{% endfor %}
+            {{ ns.l }}
+      - if:
+          - condition: template
+            value_template: "{{ states[sensor_id] is none }}"
+        then:
+          - stop: "Unknown load key: no sensor.load_state_<key>"
+            error: true
+      - if:
+          - condition: template
+            value_template: "{{ active | length > 0 }}"
+        then:
+          - variables:
+              result:
+                allowed: false
+                bars: "{{ active }}"
+          - stop: "Load is barred"
+            response_variable: result
+      - variables:
+          d: "{{ state_attr(sensor_id, 'data') or {} }}"
+          ctrl: "{{ (d.get('links') or {}).get('control') or '' }}"
+          manual_run: >-
+            {{ ctrl != '' and states(ctrl) not in ['off', 'unavailable', 'unknown']
+               and ((d.get('start') or {}).get('by')) == 'manual' }}
+      - if:
+          - condition: template
+            value_template: "{{ manual_run }}"
+        then:
+          - variables:
+              result:
+                allowed: false
+                bars: []
+                manual: true
+          - stop: "Load is running as a manual load; automations do not take over manual runs"
+            response_variable: result
+      - if:
+          - condition: template
+            value_template: "{{ register | default(true) }}"
+        then:
+          - action: script.load_state_set
+            data:
+              key: "{{ key }}"
+              patch: >-
+                {{ {'start': {'by': by, 'at': now().isoformat(), 'reason': reason | default('')}} }}
+      - variables:
+          result:
+            allowed: true
+            bars: []
+      - stop: "Allowed"
+        response_variable: result
+
+automation:
+  - id: load_start_classifier
+    alias: "Load start classifier"
+    description: >-
+      Sets start.by on sensor.load_state_<key> when a managed load's control entity switches on (registered
+      automation within 2 min, else 'automation' if an automation context caused it, else 'manual') and clears it
+      when the load switches off. Writes only through script.load_state_set. Never commands devices.
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: state
+        entity_id:
+          - climate.bedroom_1_ac
+          - climate.bedroom_2_ac
+          - climate.bedroom_3_ac
+          - climate.bedroom_4_ac
+          - climate.lounge_1_ac
+          - climate.pool_heat_pump
+          - switch.back_garden_pool_pump_power
+        not_from:
+          - unavailable
+          - unknown
+        not_to:
+          - unavailable
+          - unknown
+    variables:
+      ent: "{{ trigger.entity_id }}"
+      was_on: "{{ trigger.from_state.state != 'off' }}"
+      now_on: "{{ trigger.to_state.state != 'off' }}"
+      load_key: >-
+        {% set ns = namespace(k='') %}
+        {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
+          {% if ((s.attributes.get('data') or {}).get('links') or {}).get('control') == ent %}{% set ns.k = s.attributes.get('key') %}{% endif %}
+        {% endfor %}
+        {{ ns.k }}
+    conditions:
+      - condition: template
+        value_template: "{{ load_key != '' and was_on != now_on }}"
+    actions:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ now_on }}"
+            sequence:
+              - variables:
+                  start: "{{ (state_attr('sensor.load_state_' ~ load_key, 'data') or {}).get('start') or {} }}"
+                  registered: >-
+                    {{ start.get('by') not in [none, '', 'manual', 'automation']
+                       and start.get('at') is not none
+                       and (now() - as_datetime(start.get('at'))).total_seconds() < 120 }}
+                  ctx_auto: "{{ trigger.to_state.context.parent_id is not none }}"
+                  new_by: "{{ start.get('by') if registered else ('automation' if ctx_auto else 'manual') }}"
+              - action: script.load_state_set
+                data:
+                  key: "{{ load_key }}"
+                  patch: >-
+                    {% if registered %}
+                      {{ {'start': {'by': new_by, 'on_at': now().isoformat()}} }}
+                    {% else %}
+                      {{ {'start': {'by': new_by, 'at': now().isoformat(), 'on_at': now().isoformat(),
+                          'reason': 'classified: ' ~ ('automation context' if ctx_auto else 'no registration, no automation context')}} }}
+                    {% endif %}
+          - conditions:
+              - condition: template
+                value_template: "{{ not now_on }}"
+            sequence:
+              - action: script.load_state_set
+                data:
+                  key: "{{ load_key }}"
+                  patch: "{{ {'start': {'by': none, 'off_at': now().isoformat()}} }}"

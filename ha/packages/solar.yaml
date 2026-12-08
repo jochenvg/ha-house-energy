@@ -1,0 +1,56 @@
+# Solar controller settings (PLAN.md, "SOLAR CONTROLLER"). Read by pyscript/apps/solar.py. No `initial`: UI edits survive.
+# Main switch: input_boolean.solar_controller_enabled (packages/energy_allocator.yaml).
+#   input_boolean.solar_controller_act     off = SHADOW: the plan is published, number.batteries_grid_charge_cutoff_soc
+#                                          is not changed
+#   input_number.solar_pv_confidence       share of the forecast the plan counts on (0.8 = plan for 80 %)
+#   input_number.solar_forecast_correction actual PV / Forecast.Solar, learned daily at 23:50 (Forecast.Solar predicted
+#                                          13.3 kWh for 2026-12-08, the plant made about 28.9 kWh DC: seeded 2.17)
+#   input_number.solar_min_target_soc      lowest grid-charge target (the inverter accepts 20-100 %)
+#   input_number.solar_max_target_soc      highest grid-charge target
+#   input_number.solar_max_charge_power    upper limit for the grid-charge power (the planner spreads the charge over the
+#                                          night, at least 200 W; owner's previous fixed setting 1000 W)
+
+input_boolean:
+  solar_controller_act:
+    name: "Solar: set the battery grid-charge target (off = shadow)"
+    icon: mdi:battery-charging-high
+
+input_number:
+  solar_pv_confidence:
+    name: "Solar: forecast confidence"
+    min: 0.3
+    max: 1
+    step: 0.05
+    mode: box
+    icon: mdi:weather-partly-cloudy
+  solar_forecast_correction:
+    name: "Solar: forecast correction (learned)"
+    min: 0.5
+    max: 3
+    step: 0.001
+    mode: box
+    icon: mdi:tune-variant
+  solar_min_target_soc:
+    name: "Solar: minimum grid-charge target"
+    min: 20
+    max: 100
+    step: 5
+    mode: box
+    unit_of_measurement: "%"
+    icon: mdi:battery-low
+  solar_max_target_soc:
+    name: "Solar: maximum grid-charge target"
+    min: 20
+    max: 100
+    step: 5
+    mode: box
+    unit_of_measurement: "%"
+    icon: mdi:battery-high
+  solar_max_charge_power:
+    name: "Solar: maximum grid-charge power"
+    min: 200
+    max: 3000
+    step: 100
+    mode: box
+    unit_of_measurement: "W"
+    icon: mdi:lightning-bolt

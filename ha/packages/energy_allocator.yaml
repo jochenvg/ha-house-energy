@@ -1,0 +1,105 @@
+# Energy allocator settings (PLAN.md, "DECIDED ALLOCATOR"). Read by pyscript/apps/allocator.py.
+# No `initial` on any helper, so UI edits survive restarts. Values set once by service call at creation (2026-12-08):
+# ceilings comfort 0.19 / pool 0.12 / solar 0.11 (PLACEHOLDERS, owner to set); priorities = shed order reversed.
+#   input_boolean.energy_allocator_enforce        off = SHADOW MODE (decide and publish only; never stops a load)
+#   input_boolean.<controller>_controller_enabled  a disabled controller gets no grants
+#   input_number.<controller>_price_ceiling        EUR/kWh before VAT: highest marginal price its loads may run at
+#   input_number.load_priority_<key>               1-10, higher wins when supply is short
+
+input_boolean:
+  energy_allocator_enforce:
+    name: "Energy allocator: enforce (off = shadow)"
+    icon: mdi:scale-balance
+  comfort_controller_enabled:
+    # MAIN SWITCH of climate control (dashboard Climate page + Overview bubble): off = the comfort controller files no
+    # requests and commands no AC (ACs are left as they are), and the allocator grants comfort nothing
+    name: "Climate control"
+    icon: mdi:thermostat
+  pool_controller_enabled:
+    name: "Pool controller enabled"
+    icon: mdi:pool
+  solar_controller_enabled:
+    name: "Solar controller enabled"
+    icon: mdi:solar-power-variant
+
+input_number:
+  comfort_price_ceiling:
+    name: "Comfort: price ceiling"
+    min: 0
+    max: 1
+    step: 0.0001
+    mode: box
+    unit_of_measurement: "EUR/kWh"
+    icon: mdi:sofa
+  pool_price_ceiling:
+    name: "Pool: price ceiling"
+    min: 0
+    max: 1
+    step: 0.0001
+    mode: box
+    unit_of_measurement: "EUR/kWh"
+    icon: mdi:pool
+  solar_price_ceiling:
+    name: "Solar: price ceiling"
+    min: 0
+    max: 1
+    step: 0.0001
+    mode: box
+    unit_of_measurement: "EUR/kWh"
+    icon: mdi:solar-power-variant
+  load_priority_bedroom_1_ac:
+    name: "Priority: Bedroom 1 AC"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_bedroom_2_ac:
+    name: "Priority: Bedroom 2 AC"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_bedroom_3_ac:
+    name: "Priority: Bedroom 3 AC"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_bedroom_4_ac:
+    name: "Priority: Bedroom 4 AC"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_lounge_1_ac:
+    name: "Priority: Lounge 1 AC"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_pool_pump:
+    name: "Priority: Pool pump"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_pool_heat_pump:
+    name: "Priority: Pool heat pump"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending
+  load_priority_battery_grid_charge:
+    name: "Priority: Battery grid charge"
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+    icon: mdi:sort-numeric-descending

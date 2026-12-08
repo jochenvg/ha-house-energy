@@ -1,0 +1,383 @@
+# Pool (PLAN.md, "POOL"). Replaces automation.pool_heat_pump_day / _night, automation.pool_circulation_only_switch and
+# script.pool_heat_pump_action. Decisions are made by pyscript/apps/pool.py (requests to the energy allocator); the
+# scripts below do the device sequences. Pool fill (automation.pool_fill*) is separate and unchanged.
+#
+# PUMP <-> HEAT PUMP INTERLOCK (the heat pump may only run while the pool pump circulates water):
+#   start:  pump first (mains, inverter mode + speed, pump on, pH/ORP on); the heat pump is started only when the pump
+#           has been running for at least 2 minutes (priming surge over, flow established) -> script.pool_heat_start
+#           refuses when the pump is not on;
+#   stop:   heat pump first (off, then wait until it draws < 1 W, up to 10 min: the compressor unloads in about 55 s),
+#           only then the pump -> script.pool_pump_stop always runs script.pool_heat_stop first;
+#   safety: if the pump stops for ANY reason (user, shedder, fault) while the heat pump runs, the controller stops the
+#           heat pump at once (no grace); the energy allocator ranks the pump (priority 7) far above the heat pump (1), so
+#           in a shortage the heat pump loses its grant first and the pump keeps circulating.
+#   mains:  the heat pump's Shelly mains is on while heating is allowed (it also feeds the pool temperature sensor) and
+#           is cut after a verified stop when pool heating is off.
+#
+# Settings: input_boolean.pool_controller_enabled (main switch, in packages/energy_allocator.yaml),
+#   input_boolean.pool_controller_act (off = shadow), input_boolean.pool_heating (on = heating allowed; replaced the
+#   inverted 'circulation only (no heating)' switch on 2026-12-08),
+#   input_number.pool_pump_minimum_daily_run_time (existing, hours per circulation day 08:00-08:00),
+#   input_select.pool_circulation_sources, input_boolean.pool_pump_solar (existing:
+#   extra circulation on solar surplus once the minimum is met), input_number.pool_heat_target,
+#   input_select.pool_heat_sources, input_number.pool_price_ceiling (in packages/energy_allocator.yaml).
+
+input_boolean:
+  pool_controller_act:
+    name: "Pool: command the pump and heat pump (off = shadow)"
+    icon: mdi:pool
+  # On = the pool may be heated (normal heating to pool_heat_target); off = circulation only, heat pump mains cut.
+  # Solar banking (pool_banking) works either way.
+  pool_heating:
+    name: "Pool heating"
+    icon: mdi:heat-pump
+  # Pool solar banking (owner 2026-12-08): heat towards pool_banking_target from SOLAR ONLY while the battery is at or
+  # above pool_banking_min_battery_soc; separate switch; works even in circulation-only mode.
+  pool_banking:
+    name: "Pool: solar banking"
+    icon: mdi:solar-power-variant
+
+input_number:
+  pool_heat_target:
+    name: "Pool: heat to"
+    min: 15
+    max: 35
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"
+    icon: mdi:pool-thermometer
+
+  pool_banking_target:
+    name: "Pool solar banking: heat to"
+    min: 15
+    max: 35
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"
+    icon: mdi:solar-power-variant
+  pool_banking_min_battery_soc:
+    name: "Pool solar banking: minimum battery"
+    min: 50
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "%"
+    icon: mdi:battery-high
+
+input_select:
+  # Circulation (the daily minimum) has its own sources since 2026-12-08 (owner: run the pump in the day on solar);
+  # a shortfall still becomes must-run before 08:00 (night tariff).
+  pool_circulation_sources:
+    name: "Pool circulation: energy sources"
+    options: ["Solar only", "Solar + battery", "Solar + battery + grid"]
+    icon: mdi:sync
+  pool_heat_sources:
+    name: "Pool heating: energy sources"
+    options: ["Solar only", "Solar + battery", "Solar + battery + grid"]
+    icon: mdi:transmission-tower
+
+script:
+  pool_pump_start:
+    alias: "Pool pump start"
+    description: >-
+      Starts circulation: load_start (bars, manual rule, registration as pool), pump mains, inverter mode and speed,
+      pump on, pH/ORP on. Returns {ok, reason}.
+    mode: queued
+    max: 5
+    icon: mdi:pump
+    fields:
+      reason:
+        selector:
+          text:
+    sequence:
+      - action: script.load_start
+        data:
+          key: pool_pump
+          by: pool
+          reason: "{{ reason | default('pool') }}"
+        response_variable: gate
+      - if:
+          - condition: template
+            value_template: "{{ not gate.allowed }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "{{ 'running as a manual load' if gate.get('manual') else 'barred: ' ~ (gate.bars | join(', ')) }}"
+          - stop: "Refused"
+            response_variable: result
+      - action: switch.turn_on
+        target:
+          entity_id: switch.pool_pump_mains
+        continue_on_error: true
+      - if:
+          - condition: state
+            entity_id: switch.back_garden_pool_pump_power
+            state: unavailable
+        then:
+          - wait_template: "{{ not is_state('switch.back_garden_pool_pump_power', 'unavailable') }}"
+            timeout: "00:05:00"
+      - action: select.select_option
+        target:
+          entity_id: select.back_garden_pool_pump_mode
+        data:
+          option: manual_inverter
+        continue_on_error: true
+      - action: number.set_value
+        target:
+          entity_id: number.back_garden_pool_pump_speed_setpoint
+        data:
+          value: 50
+        continue_on_error: true
+      - action: switch.turn_on
+        target:
+          entity_id: switch.back_garden_pool_pump_power
+        continue_on_error: true
+      - wait_template: "{{ is_state('switch.back_garden_pool_pump_power', 'on') }}"
+        timeout: "00:00:30"
+        continue_on_error: true
+      - action: switch.turn_on
+        target:
+          entity_id: switch.pool_ph_orp
+        continue_on_error: true
+      - variables:
+          result:
+            ok: "{{ is_state('switch.back_garden_pool_pump_power', 'on') }}"
+            reason: "{{ 'ok' if is_state('switch.back_garden_pool_pump_power', 'on') else 'pump did not switch on' }}"
+      - action: logbook.log
+        data:
+          name: "Pool"
+          message: "Pump start ({{ reason | default('') }}): {{ result.reason }}"
+      - stop: "Done"
+        response_variable: result
+
+  pool_heat_start:
+    alias: "Pool heat pump start"
+    description: >-
+      Starts heating ONLY while the pool pump is on: bars check, heat pump mains on, then script.load_start_climate
+      (heat at the target, budget check, verified). Returns {ok, reason}.
+    mode: queued
+    max: 5
+    icon: mdi:heat-pump
+    fields:
+      target:
+        selector:
+          number:
+            min: 15
+            max: 35
+            step: 0.5
+      reason:
+        selector:
+          text:
+    sequence:
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: switch.back_garden_pool_pump_power
+                state: "on"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "pool pump is not running (interlock)"
+          - stop: "Interlock"
+            response_variable: result
+      - action: script.load_start
+        data:
+          key: pool_heat_pump
+          by: pool
+          reason: "{{ reason | default('pool heating') }}"
+          register: false
+        response_variable: gate
+      - if:
+          - condition: template
+            value_template: "{{ not gate.allowed }}"
+        then:
+          - variables:
+              result:
+                ok: false
+                reason: "{{ 'running as a manual load' if gate.get('manual') else 'barred: ' ~ (gate.bars | join(', ')) }}"
+          - stop: "Refused"
+            response_variable: result
+      - action: switch.turn_on
+        target:
+          entity_id: switch.pool_heat_pump_mains
+        continue_on_error: true
+      - if:
+          - condition: state
+            entity_id: climate.pool_heat_pump
+            state: unavailable
+        then:
+          - wait_template: "{{ not is_state('climate.pool_heat_pump', 'unavailable') }}"
+            timeout: "00:05:00"
+      - action: script.load_start_climate
+        data:
+          key: pool_heat_pump
+          by: pool
+          reason: "{{ reason | default('pool heating') }}"
+          hvac_mode: heat
+          temperature: "{{ target | float(28) }}"
+        response_variable: hp
+      - action: logbook.log
+        data:
+          name: "Pool"
+          message: "Heat pump start ({{ reason | default('') }}): {{ hp.reason }}"
+      - stop: "Done"
+        response_variable: hp
+
+  pool_heat_stop:
+    alias: "Pool heat pump stop"
+    description: >-
+      Switches the heat pump off and waits until it draws less than 1 W (up to 10 min). Cuts its mains afterwards when
+      pool heating is off. Returns {ok, reason}.
+    mode: queued
+    max: 5
+    icon: mdi:heat-pump-outline
+    fields:
+      reason:
+        selector:
+          text:
+    sequence:
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: climate.pool_heat_pump
+                state: ["off", "unavailable", "unknown"]
+        then:
+          - action: climate.turn_off
+            target:
+              entity_id: climate.pool_heat_pump
+            continue_on_error: true
+      - if:
+          - condition: numeric_state
+            entity_id: sensor.pool_heat_pump_mains_power
+            above: 1
+        then:
+          - wait_template: "{{ states('sensor.pool_heat_pump_mains_power') | float(0) < 1 }}"
+            timeout: "00:10:00"
+      - if:
+          - condition: state
+            entity_id: input_boolean.pool_heating
+            state: "off"
+        then:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.pool_heat_pump_mains
+            continue_on_error: true
+      - action: script.load_state_set
+        continue_on_error: true
+        data:
+          key: pool_heat_pump
+          patch: >-
+            {{ {'stop': {'by': 'pool', 'at': now().isoformat(), 'reason': reason | default(''),
+                         'verified': states('sensor.pool_heat_pump_mains_power') | float(0) < 1}} }}
+      - variables:
+          result:
+            ok: "{{ states('sensor.pool_heat_pump_mains_power') | float(0) < 1 }}"
+            reason: "{{ 'ok' if states('sensor.pool_heat_pump_mains_power') | float(0) < 1 else 'still drawing power' }}"
+      - action: logbook.log
+        data:
+          name: "Pool"
+          message: "Heat pump stop ({{ reason | default('') }}): {{ result.reason }}"
+      - stop: "Done"
+        response_variable: result
+
+  pool_pump_stop:
+    alias: "Pool pump stop"
+    description: >-
+      Stops circulation in the safe order: heat pump first (script.pool_heat_stop, waits for < 1 W), then pH/ORP and the
+      pump (waits for 0 W, up to 10 min). Returns {ok, reason}.
+    mode: queued
+    max: 5
+    icon: mdi:pump-off
+    fields:
+      reason:
+        selector:
+          text:
+    sequence:
+      - action: script.pool_heat_stop
+        data:
+          reason: "pump stopping: {{ reason | default('') }}"
+        response_variable: hp
+      - action: switch.turn_off
+        target:
+          entity_id: switch.pool_ph_orp
+        continue_on_error: true
+      - action: switch.turn_off
+        target:
+          entity_id: switch.back_garden_pool_pump_power
+        continue_on_error: true
+      - wait_template: "{{ is_state('switch.back_garden_pool_pump_power', 'off') }}"
+        timeout: "00:00:30"
+        continue_on_error: true
+      - action: script.load_state_set
+        continue_on_error: true
+        data:
+          key: pool_pump
+          patch: >-
+            {{ {'stop': {'by': 'pool', 'at': now().isoformat(), 'reason': reason | default(''),
+                         'verified': is_state('switch.back_garden_pool_pump_power', 'off')}} }}
+      - variables:
+          result:
+            ok: "{{ is_state('switch.back_garden_pool_pump_power', 'off') }}"
+            reason: "{{ 'ok' if is_state('switch.back_garden_pool_pump_power', 'off') else 'pump did not switch off' }}"
+      - action: logbook.log
+        data:
+          name: "Pool"
+          message: "Pump stop ({{ reason | default('') }}): {{ result.reason }}; heat pump: {{ hp.reason }}"
+      - stop: "Done"
+        response_variable: result
+
+automation:
+  # Moved from the UI (automation.pool_circulation_only_switch, id 1796447438671), now driven by input_boolean.pool_heating
+  # (inverted meaning, owner 2026-12-08). Heating resumes through the controller (it requests the heat pump).
+  - id: pool_circulation_only_switch_pkg
+    alias: "Pool heating switch"
+    description: >-
+      'Pool heating' OFF: heat pump stopped (verified) and its Shelly mains cut; pump and pH/ORP keep running
+      (circulation only). ON: heat pump mains restored when the heat pump is not barred (checked via script.load_start).
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.pool_heating
+        to: "off"
+        id: circulation_only
+      - trigger: state
+        entity_id: input_boolean.pool_heating
+        to: "on"
+        id: heating_allowed
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: circulation_only
+            sequence:
+              - action: script.pool_heat_stop
+                data:
+                  reason: "pool heating switched off"
+          - conditions:
+              - condition: trigger
+                id: heating_allowed
+            sequence:
+              - action: script.load_start
+                data:
+                  key: pool_heat_pump
+                  by: pool
+                  reason: "pool heating switched on"
+                  register: false
+                response_variable: hp_ok
+              - if:
+                  - condition: template
+                    value_template: "{{ hp_ok.allowed }}"
+                then:
+                  - action: switch.turn_on
+                    target:
+                      entity_id: switch.pool_heat_pump_mains
+                    continue_on_error: true
+                else:
+                  - action: logbook.log
+                    data:
+                      name: "Pool"
+                      message: "Heat pump mains left off: pool heat pump is barred ({{ hp_ok.bars }})."

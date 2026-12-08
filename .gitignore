@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+# never commit Home Assistant secrets or the pyscript config (holds credentials)
+secrets.yaml
+ha/pyscript/config.yaml

@@ -1,0 +1,256 @@
+# Load ownership state: one trigger-based sensor per load (see PLAN.md, "Load ownership state mechanism").
+# Generated from a single list so the key is identical in event type, unique_id and `key`.
+# Write ONLY through script.load_state_set (fires event load_state_set, data {key, patch: {...}, nonce: <unique>}; each sensor reacts only to its own key).
+# `last_nonce` lets the writer verify its own write landed.
+# `data` is deep-merged with each patch (null clears a field); it survives restarts (restored).
+# Convention: key = permanent slug, never derived from the load's entity_id.
+template:
+  # Health check: ON when any link in any load_state sensor points at an entity that no longer exists
+  # (states[e] is none; `unavailable` is NOT broken). Re-evaluated every minute via now().
+  - binary_sensor:
+      - name: "Load state links broken"
+        unique_id: load_state_links_broken
+        device_class: problem
+        state: >-
+          {% set _ = now() %}
+          {% set ns = namespace(n=0) %}
+          {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
+            {% for role, e in (s.attributes.get('data') or {}).get('links', {}).items() if e and states[e] is none %}
+              {% set ns.n = ns.n + 1 %}
+            {% endfor %}
+          {% endfor %}
+          {{ ns.n > 0 }}
+        attributes:
+          broken: >-
+            {% set _ = now() %}
+            {% set ns = namespace(b=[]) %}
+            {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
+              {% for role, e in (s.attributes.get('data') or {}).get('links', {}).items() if e and states[e] is none %}
+                {% set ns.b = ns.b + [(s.attributes.get('key') or s.entity_id) ~ '.' ~ role ~ ' = ' ~ e] %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.b }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'bedroom_1_ac' }}"
+    sensor:
+      - name: "Load state Bedroom 1 AC"
+        unique_id: load_state_bedroom_1_ac
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: bedroom_1_ac
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'bedroom_2_ac' }}"
+    sensor:
+      - name: "Load state Bedroom 2 AC"
+        unique_id: load_state_bedroom_2_ac
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: bedroom_2_ac
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'bedroom_3_ac' }}"
+    sensor:
+      - name: "Load state Bedroom 3 AC"
+        unique_id: load_state_bedroom_3_ac
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: bedroom_3_ac
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'bedroom_4_ac' }}"
+    sensor:
+      - name: "Load state Bedroom 4 AC"
+        unique_id: load_state_bedroom_4_ac
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: bedroom_4_ac
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'lounge_1_ac' }}"
+    sensor:
+      - name: "Load state Lounge 1 AC"
+        unique_id: load_state_lounge_1_ac
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: lounge_1_ac
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'pool_heat_pump' }}"
+    sensor:
+      - name: "Load state Pool Heat Pump"
+        unique_id: load_state_pool_heat_pump
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: pool_heat_pump
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'pool_pump' }}"
+    sensor:
+      - name: "Load state Pool Pump"
+        unique_id: load_state_pool_pump
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: pool_pump
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+  - triggers:
+      - trigger: event
+        event_type: load_state_set
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.key == 'battery_grid_charge' }}"
+    sensor:
+      - name: "Load state Battery Grid Charge"
+        unique_id: load_state_battery_grid_charge
+        device_class: timestamp
+        state: "{{ now().isoformat() }}"
+        attributes:
+          key: battery_grid_charge
+          last_nonce: "{{ trigger.event.data.nonce | default('') }}"
+          data: >-
+            {% set old = this.attributes.get('data', {}) if this is not none else {} %}
+            {{ old | combine(trigger.event.data.patch | default({}), recursive=True) }}
+
+# Writer and relink automation (moved from the UI storage 2026-12-07; same entity ids).
+script:
+  load_state_set:
+    alias: "Load state set"
+    description: >-
+      Only way to write load ownership state. Fires event load_state_set with {key, patch, nonce}; the sensor for
+      that key merges the patch. Verifies the sensor stored this write's nonce. Fails loudly for an unknown key
+      (no sensor.load_state_<key>) or a write that did not land. Adding a load = add a sensor block above.
+    mode: queued
+    max: 20
+    icon: mdi:account-lock
+    fields:
+      key:
+        name: Load key
+        description: Permanent load slug, e.g. bedroom_3_ac
+        required: true
+        selector:
+          text:
+      patch:
+        name: Patch
+        description: Object deep-merged into the load's data; null sets a field to null
+        required: true
+        selector:
+          object:
+    sequence:
+      - variables:
+          sensor_id: "{{ 'sensor.load_state_' ~ key }}"
+          nonce: "{{ key }}-{{ now().timestamp() }}"
+      - if:
+          - condition: template
+            value_template: "{{ states[sensor_id] is none }}"
+        then:
+          - stop: "Unknown load key: no sensor.load_state_<key>"
+            error: true
+      - event: load_state_set
+        event_data:
+          key: "{{ key }}"
+          patch: "{{ patch }}"
+          nonce: "{{ nonce }}"
+      - wait_template: "{{ state_attr(sensor_id, 'last_nonce') == nonce }}"
+        timeout: "00:00:05"
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ state_attr(sensor_id, 'last_nonce') != nonce }}"
+        then:
+          - stop: "Write did not land: sensor did not store this write's nonce within 5 s"
+            error: true
+
+automation:
+  - id: "1796636178168"
+    alias: "Load state: relink on entity rename"
+    description: >-
+      When any entity is renamed (entity_registry_updated with old_entity_id), update every sensor.load_state_*
+      link that pointed at the old entity_id to the new one, via script.load_state_set.
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: event
+        event_type: entity_registry_updated
+        event_data:
+          action: update
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.event.data.old_entity_id is defined
+             and trigger.event.data.old_entity_id != trigger.event.data.entity_id }}
+    variables:
+      old: "{{ trigger.event.data.old_entity_id }}"
+      new: "{{ trigger.event.data.entity_id }}"
+      hits: >-
+        {% set ns = namespace(items=[]) %}
+        {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
+          {% set links = (s.attributes.get('data') or {}).get('links', {}) %}
+          {% set p = namespace(d={}) %}
+          {% for role, eid in links.items() if eid == old %}{% set p.d = p.d | combine({role: new}) %}{% endfor %}
+          {% if p.d %}{% set ns.items = ns.items + [{'key': s.attributes.get('key'), 'patch': {'links': p.d}}] %}{% endif %}
+        {% endfor %}
+        {{ ns.items }}
+    actions:
+      - repeat:
+          for_each: "{{ hits }}"
+          sequence:
+            - action: script.load_state_set
+              data:
+                key: "{{ repeat.item.key }}"
+                patch: "{{ repeat.item.patch }}"
