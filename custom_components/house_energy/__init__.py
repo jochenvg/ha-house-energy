@@ -1,8 +1,9 @@
-"""House energy: energy balance, supply stack and allocator for the Portugal house, and the grid meter's EMData.
+"""House energy: energy balance, supply stack, allocator and controllers for the Portugal house, and the grid meter's EMData.
 
-The allocator runs NEXT TO the pyscript allocator (shadow): it reads the same inputs, decides the same way and publishes its
-own sensors (sensor.house_energy_*), but never acts. The EMData ingest (options) replaces pyscript's shelly_ingest: it owns
-the WebSocket connection to the Shelly Pro 3EM, the quarter-hour net sensors and the database logging. See README.md.
+The allocator and controllers run NEXT TO pyscript (shadow): they read the same inputs, decide the same way and publish
+their own sensors (sensor.house_energy_*), but never act. The EMData ingest (options) owns the WebSocket connection to the
+Shelly Pro 3EM, the quarter-hour net sensors and the database logging. Devices are config sub-entries (with their
+dependencies); day-to-day settings are switch/number/select entities stored by the integration. See README.md.
 """
 
 from __future__ import annotations
@@ -10,37 +11,62 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, Event, HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from .const import SIGNAL_SETTINGS
 from .engine import Engine
+from .seed import async_seed, devices_of
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.SELECT]
 
 type HouseEnergyConfigEntry = ConfigEntry[Engine]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
     engine = Engine(hass, dict(entry.options))
+    await engine.settings.async_load()
+    engine.set_devices(devices_of(entry))
     entry.runtime_data = engine
+    entry.async_on_unload(entry.add_update_listener(_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    if hass.state is CoreState.running:
+    async def _start() -> None:
         engine.start(entry)
+        # once Home Assistant runs, the YAML helpers have their states: import them (first time only) and add the house's
+        # devices when there are none yet
+        if engine.settings.needs_import:
+            await engine.settings.async_import()
+            async_dispatcher_send(hass, SIGNAL_SETTINGS)
+        engine.seeding = True  # the devices are added one by one: do not check (and warn about) a partial set
+        try:
+            async_seed(hass, entry)
+        finally:
+            engine.seeding = False
+        engine.set_devices(devices_of(entry))
+
+    if hass.state is CoreState.running:
+        await _start()
     else:  # wait for the source integrations (Huawei, Shelly, pyscript) so the first decision is not made on missing inputs
         async def _started(_event: Event) -> None:
-            engine.start(entry)
+            await _start()
 
         entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _started))
     entry.async_on_unload(engine.stop)
-    entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
 
 
-async def _options_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+async def _entry_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> None:
+    """Options changed: reload. Only the devices (sub-entries) or data changed: take the new devices, no reload."""
+    engine = entry.runtime_data
+    if dict(entry.options) != engine.options:
+        await hass.config_entries.async_reload(entry.entry_id)
+    elif not engine.seeding:
+        engine.set_devices(devices_of(entry))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await entry.runtime_data.settings.async_flush()
     if ok and entry.runtime_data.emdata is not None:
         await entry.runtime_data.emdata.async_close()
     return ok

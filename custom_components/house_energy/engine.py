@@ -1,11 +1,13 @@
 """The integration's engine: reads Home Assistant states, runs the logic, keeps the results for the sensors.
 
-SHADOW ONLY: this version never writes anything (no load_state_set events, no service calls). It decides exactly what the
-pyscript allocator decides, publishes it under its own sensors and compares the two (ShadowComparison).
+SHADOW ONLY: this version never writes anything (no load_state_set events, no service calls except the weather forecast
+read). It decides exactly what the pyscript allocator and controllers decide, publishes it under its own sensors and
+compares the two (ShadowComparison for the allocator, logic.shadow.Comparison per controller).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -13,19 +15,23 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from . import const as c
+from .controllers import ComfortController, NowcastController, PoolController, SolarController
 from .db import Database
 from .emdata import EmDataIngest
 from .logic import INTERVAL
 from .logic.allocation import H, Request, allocate, group_share_w, group_source, need_wh
 from .logic.balance import EnergyBalance, iso
+from .logic.devices import Device, validate
 from .logic.emdata import IntervalAccounting
 from .logic.stack import StackInputs, build, consumption_w, tou_sign
 from .logic.tracker import PowerTracker
+from .settings import SettingsStore
 
 _LOGGER = logging.getLogger(__name__)
 BALANCE_SRC = "balance:grid_to_battery"
@@ -42,6 +48,14 @@ class Engine:
     def __init__(self, hass: HomeAssistant, options: dict | None = None) -> None:
         self.hass = hass
         options = options or {}
+        self.options = dict(options)  # the entry options this engine was built with: a change reloads the entry
+        self.occupancy = options.get(c.OPT_OCCUPANCY) or c.DEFAULT_OCCUPANCY
+        self.outdoor = options.get(c.OPT_OUTDOOR) or c.DEFAULT_OUTDOOR
+        self.weather = options.get(c.OPT_WEATHER) or c.DEFAULT_WEATHER
+        self.settings = SettingsStore(hass)
+        self.devices: dict[str, Device] = {}
+        self.device_errors: list[tuple[str, str]] = []
+        self.seeding = False
         self.emdata: EmDataIngest | None = None
         if options.get(c.OPT_EMDATA):
             dsn = (options.get(c.OPT_DSN) or "").strip()
@@ -58,10 +72,20 @@ class Engine:
         self._requests_sig: tuple | None = None
         self._last_tick: float | None = None
         self._unsub: list[Callable[[], None]] = []
+        self.comfort = ComfortController(self)
+        self.pool = PoolController(self)
+        self.solar = SolarController(self, self.comfort, self.pool)
+        self.nowcast = NowcastController(self)
+        self.controllers = {x.pyscript_entity: x for x in (self.comfort, self.pool, self.solar)}
+        self._refresh_lock = asyncio.Lock()
 
     # ---- helpers
     def num(self, entity_id: str, default: float | None = None) -> float | None:
         return _num(self.hass.states.get(entity_id), default)
+
+    def state(self, entity_id: str) -> str | None:
+        s = self.hass.states.get(entity_id)
+        return None if s is None else s.state
 
     def is_state(self, entity_id: str, value: str) -> bool:
         s = self.hass.states.get(entity_id)
@@ -77,6 +101,46 @@ class Engine:
     @staticmethod
     def now() -> float:
         return dt_util.utcnow().timestamp()
+
+    async def statistics(self, start: datetime, end: datetime, ids: list[str]) -> dict | None:
+        """Recorder hourly means {statistic_id: rows}; None when the recorder is not available."""
+        try:
+            from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+            from homeassistant.components.recorder.statistics import statistics_during_period  # noqa: PLC0415
+
+            return await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period, self.hass, start, end, set(ids), "hour", None, {"mean"})
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Statistics unavailable: %s %s", type(e).__name__, e)
+            return None
+
+    async def state_changes(self, entity_id: str, start: datetime, end: datetime) -> list[tuple[datetime, str]] | None:
+        """[(last_changed, state)] from start (including the state at start); None when the recorder is not available."""
+        try:
+            from homeassistant.components.recorder import get_instance, history  # noqa: PLC0415
+
+            def fetch() -> list:
+                return history.state_changes_during_period(self.hass, start, end, entity_id,
+                                                           include_start_time_state=True).get(entity_id, [])
+
+            states = await get_instance(self.hass).async_add_executor_job(fetch)
+            return [(s.last_changed, s.state) for s in states]
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("History unavailable: %s %s", type(e).__name__, e)
+            return None
+
+    # ---- devices (config sub-entries). Not used for decisions yet: the shadow still follows pyscript's load registry.
+    @callback
+    def set_devices(self, devices: dict[str, Device]) -> None:
+        self.devices = devices
+        self.device_errors = validate(devices)
+        if self.device_errors:
+            text = "; ".join(f"{devices[i].name if i in devices else i}: {e}" for i, e in self.device_errors)
+            _LOGGER.warning("House energy devices are inconsistent: %s", text)
+            ir.async_create_issue(self.hass, c.DOMAIN, "devices_invalid", is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                                  translation_key="devices_invalid", translation_placeholders={"errors": text})
+        else:
+            ir.async_delete_issue(self.hass, c.DOMAIN, "devices_invalid")
 
     # ---- lifecycle
     @callback
@@ -95,9 +159,16 @@ class Engine:
             async_track_state_change_event(self.hass, list(c.BALANCE_SOURCES.values()), self._source_changed),
             async_track_time_interval(self.hass, self._balance_tick, timedelta(seconds=c.BALANCE_TICK_S)),
             async_track_time_interval(self.hass, self._allocator_tick, timedelta(seconds=c.ALLOCATOR_TICK_S)),
+            async_track_time_interval(self.hass, self._nowcast_tick, timedelta(seconds=c.NOWCAST_TICK_S)),
+            async_track_time_interval(self.hass, self._controllers_tick, timedelta(seconds=c.CONTROLLER_TICK_S)),
+            async_track_state_change_event(self.hass, list(self.controllers), self._pyscript_published),
+            async_track_time_change(self.hass, self._correction_compute, hour=23, minute=49, second=30),
+            async_track_time_change(self.hass, self._correction_compare, hour=23, minute=52, second=0),
         ]
         self._balance_tick()
         self._allocator_tick()
+        self._nowcast_tick()
+        self.hass.async_create_task(self._controllers_tick())
 
     @callback
     def stop(self) -> None:
@@ -299,6 +370,75 @@ class Engine:
                 self.shadow.compare_grants(self.allocation, self.attrs(c.PYSCRIPT_ALLOCATOR))
         except Exception:
             _LOGGER.exception("Allocator tick failed")
+        async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
+
+
+    # ---- controllers in shadow (comfort, pool every 30 s; solar every 15 min; PV nowcast every 15 s)
+    @callback
+    def _nowcast_tick(self, _now: datetime | None = None) -> None:
+        try:
+            now = self.now()
+            self.nowcast.step(now)
+            theirs = self.hass.states.get(self.nowcast.pyscript_entity)
+            if theirs is not None:
+                self.nowcast.compare(now, theirs)
+        except Exception:
+            _LOGGER.exception("PV nowcast tick failed")
+        async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
+
+    async def _refresh(self, now: float) -> None:
+        async with self._refresh_lock:
+            for name, fn in (("comfort model", self.comfort.refresh_model), ("pool run time", self.pool.refresh_run_time),
+                             ("solar profiles", self.solar.refresh_profiles)):
+                try:
+                    await fn(now)
+                except Exception:
+                    _LOGGER.exception("Refreshing the %s failed", name)
+
+    async def _run(self, ctrl: Any, now: float, theirs: State | None = None) -> None:
+        try:
+            ctrl.step(now)
+            if theirs is not None:
+                ctrl.compare(now, theirs)
+        except Exception:
+            _LOGGER.exception("%s controller step failed", ctrl.name)
+
+    async def _controllers_tick(self, _now: datetime | None = None) -> None:
+        """Own timer: a controller decides here only while its pyscript version is not publishing."""
+        now = self.now()
+        await self._refresh(now)
+        for ctrl in (self.comfort, self.pool):
+            if not ctrl.pyscript_fresh(now):
+                await self._run(ctrl, now)
+        if not self.solar.pyscript_fresh(now) and now - (self.solar.last_own or 0) >= c.SOLAR_TICK_S:
+            self.solar.last_own = now
+            await self._run(self.solar, now)
+        async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
+
+    @callback
+    def _pyscript_published(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        ctrl = self.controllers.get(event.data["entity_id"])
+        if new is None or ctrl is None:
+            return
+
+        async def run() -> None:
+            now = self.now()
+            await self._refresh(now)
+            await self._run(ctrl, now, new)
+            async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
+
+        self.hass.async_create_task(run())
+
+    async def _correction_compute(self, _now: datetime) -> None:
+        try:
+            await self.solar.compute_correction(self.now())
+        except Exception:
+            _LOGGER.exception("Forecast correction (shadow) failed")
+
+    @callback
+    def _correction_compare(self, _now: datetime) -> None:
+        self.solar.compare_correction(self.now())
         async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
 
 

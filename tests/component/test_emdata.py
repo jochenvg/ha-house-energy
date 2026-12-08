@@ -99,9 +99,15 @@ async def setup(hass: HomeAssistant, options: dict) -> MockConfigEntry:
     return entry
 
 
+async def open_meter(hass: HomeAssistant, entry):
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    assert r["type"] is FlowResultType.MENU and r["menu_options"] == ["house", "meter"]
+    return await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "meter"})
+
+
 async def test_options_flow_keeps_the_dsn_secret(hass: HomeAssistant) -> None:
     entry = await setup(hass, {})
-    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await open_meter(hass, entry)
     assert r["type"] is FlowResultType.FORM and r["description_placeholders"]["dsn_set"] == "no"
     r = await hass.config_entries.options.async_configure(r["flow_id"], {
         c.OPT_EMDATA: False, c.OPT_HOST: "10.0.0.9", c.OPT_DEVICE_ID: "dev", c.OPT_LOGGING: True})
@@ -111,7 +117,7 @@ async def test_options_flow_keeps_the_dsn_secret(hass: HomeAssistant) -> None:
     assert r["type"] is FlowResultType.CREATE_ENTRY and entry.options[c.OPT_DSN] == DSN
     await hass.async_block_till_done()
     # the form never shows the stored DSN; an empty answer keeps it
-    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await open_meter(hass, entry)
     assert r["description_placeholders"]["dsn_set"] == "yes"
     assert DSN not in str(r["data_schema"].schema) and "secret" not in str(r)
     r = await hass.config_entries.options.async_configure(r["flow_id"], {

@@ -8,12 +8,12 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseEnergyConfigEntry
-from .const import DOMAIN, EMDATA_LIVE_POWER, SIGNAL_UPDATE
+from .const import EMDATA_LIVE_POWER, SIGNAL_UPDATE, device_info
 from .engine import Engine
 from .logic.emdata import CHANNELS
 
@@ -23,14 +23,18 @@ PRICE_UNIT = "EUR/kWh"
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     engine = entry.runtime_data
-    device = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name="House energy", manufacturer="ha-house-energy",
-                        model="Allocator (shadow)", entry_type=DeviceEntryType.SERVICE)
+    device = device_info(entry.entry_id)
     entities: list[SensorEntity] = [
         BalanceSensor(engine, entry.entry_id, device, current=True),
         BalanceSensor(engine, entry.entry_id, device, current=False),
         SupplyStackSensor(engine, entry.entry_id, device),
         AllocatorSensor(engine, entry.entry_id, device),
         ShadowAgreementSensor(engine, entry.entry_id, device),
+        ControllerSensor(engine, entry.entry_id, device, engine.comfort, "comfort_controller", "Comfort controller"),
+        ControllerSensor(engine, entry.entry_id, device, engine.pool, "pool_controller", "Pool controller"),
+        ControllerSensor(engine, entry.entry_id, device, engine.solar, "solar_controller", "Solar controller", unit="%"),
+        ControllerSensor(engine, entry.entry_id, device, engine.nowcast, "pv_nowcast", "PV nowcast",
+                         unit=UnitOfEnergy.WATT_HOUR),
     ]
     if engine.emdata is not None:
         entities.append(MeterConnectionSensor(engine, entry.entry_id, device))
@@ -147,9 +151,38 @@ class ShadowAgreementSensor(_Base):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         sh = self.engine.shadow
+        ctrls = (self.engine.comfort, self.engine.pool, self.engine.solar, self.engine.nowcast)
         return {"interval_start": sh.current.get("interval_start"), "differences": sh.current.get("differences"),
                 "intervals_compared": sh.intervals, "intervals_agreeing": sh.agreeing,
-                "recent_differences": sh.recent_differences, "balance_difference_wh": sh.balance}
+                "recent_differences": sh.recent_differences, "balance_difference_wh": sh.balance,
+                "controllers": {x.name: {"status": x.shadow.status, "checks": x.shadow.checks, "agreeing": x.shadow.agreeing}
+                                for x in ctrls}}
+
+
+class ControllerSensor(_Base):
+    """A controller in shadow: its decision (state), the details and the comparison with the pyscript version (attributes:
+    shadow_status / shadow_checks / shadow_agreeing recorded, shadow with the differences not)."""
+
+    _unrecorded_attributes = frozenset({"shadow", "rooms", "plan", "candidates", "forecast_kwh", "projected_08h", "cooling_k",
+                                        "pump_request", "heat_request"})
+
+    def __init__(self, engine: Engine, entry_id: str, device: DeviceInfo, ctrl: Any, key: str, name: str,
+                 unit: str | None = None) -> None:
+        self.ctrl = ctrl
+        self.key = key
+        self._attr_name = name
+        self._attr_native_unit_of_measurement = unit
+        super().__init__(engine, entry_id, device)
+
+    @property
+    def native_value(self) -> Any:
+        return self.ctrl.state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        sh = self.ctrl.shadow
+        return {**self.ctrl.attributes, "shadow_status": sh.status, "shadow_checks": sh.checks,
+                "shadow_agreeing": sh.agreeing, "shadow": sh.summary()}
 
 
 class MeterConnectionSensor(_Base):

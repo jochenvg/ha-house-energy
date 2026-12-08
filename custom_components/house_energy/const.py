@@ -4,6 +4,14 @@ from __future__ import annotations
 
 DOMAIN = "house_energy"
 SIGNAL_UPDATE = f"{DOMAIN}_update"
+SIGNAL_SETTINGS = f"{DOMAIN}_settings"
+
+
+def device_info(entry_id: str):  # noqa: ANN201 - DeviceInfo, imported lazily to keep this module light
+    from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+
+    return DeviceInfo(identifiers={(DOMAIN, entry_id)}, name="House energy", manufacturer="ha-house-energy",
+                      model="Allocator (shadow)", entry_type=DeviceEntryType.SERVICE)
 
 # energy balance sources (logic.balance KEYS)
 BALANCE_SOURCES = {
@@ -57,6 +65,17 @@ DEFAULT_DEVICE_ID = "shellypro3em-0cb815fd71a4"
 EMDATA_LIVE_POWER = {"grid": "sensor.grid_shelly_energy_meter_power", "ac": "sensor.air_conditioner_shelly_energy_meter_power",
                      "inverters": None}
 
+# house inputs (options, "House" step)
+OPT_OCCUPANCY = "occupancy_sensor"  # any binary_sensor: its logic stays outside the integration
+OPT_OUTDOOR = "outdoor_temperature_sensor"
+OPT_WEATHER = "weather_entity"
+DEFAULT_OCCUPANCY = "binary_sensor.house_occupancy"
+DEFAULT_OUTDOOR = "sensor.lounge_lounge_1_ac_outdoor_temperature"
+DEFAULT_WEATHER = "weather.home"
+
+NOWCAST_TICK_S = 15
+CONTROLLER_TICK_S = 30
+SOLAR_TICK_S = 900
 BALANCE_TICK_S = 15
 ALLOCATOR_TICK_S = 5
 DECISION_LEAD_S = 10
