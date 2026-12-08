@@ -92,8 +92,13 @@ def power_source(key, d):
     links = d.get("links") or {}
     if links.get("power"):
         return links["power"], links["power"]
-    if links.get("power_shared"):
-        return "group:" + links["power_shared"], links["power_shared"]
+    meter = links.get("power_shared")
+    if meter:
+        # one tracking source per set of members that are on: the meter's mean is never split over members that were
+        # not running while it was measured (house_energy logic.allocation.group_source)
+        on = sorted(k for k in LOADS if k != "battery_grid_charge"
+                    and (data_of(k).get("links") or {}).get("power_shared") == meter and is_on(data_of(k)))
+        return "group:" + meter + "|" + ",".join(on), meter
     return None, None
 
 
@@ -282,8 +287,11 @@ def run(now, for_start, why):
 
 @pyscript_compile
 def request_signature():
-    return tuple((k, bool((data_of(k).get("request") or {}).get("want")), (data_of(k).get("request") or {}).get("controller"))
-                 for k in LOADS)
+    out = []
+    for k in LOADS:
+        r = data_of(k).get("request") or {}
+        out.append((k, bool(r.get("want")), r.get("controller"), tuple(r.get("sources") or ()), r.get("ceiling")))
+    return tuple(out)
 
 
 @pyscript_compile

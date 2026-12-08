@@ -13,8 +13,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseEnergyConfigEntry
-from .const import DOMAIN, SIGNAL_UPDATE
+from .const import DOMAIN, EMDATA_LIVE_POWER, SIGNAL_UPDATE
 from .engine import Engine
+from .logic.emdata import CHANNELS
 
 PRICE_UNIT = "EUR/kWh"
 
@@ -24,13 +25,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
     engine = entry.runtime_data
     device = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name="House energy", manufacturer="ha-house-energy",
                         model="Allocator (shadow)", entry_type=DeviceEntryType.SERVICE)
-    async_add_entities([
+    entities: list[SensorEntity] = [
         BalanceSensor(engine, entry.entry_id, device, current=True),
         BalanceSensor(engine, entry.entry_id, device, current=False),
         SupplyStackSensor(engine, entry.entry_id, device),
         AllocatorSensor(engine, entry.entry_id, device),
         ShadowAgreementSensor(engine, entry.entry_id, device),
-    ])
+    ]
+    if engine.emdata is not None:
+        entities.append(MeterConnectionSensor(engine, entry.entry_id, device))
+        for component, name in CHANNELS.items():
+            entities += [IntervalNetSensor(engine, entry.entry_id, device, component, name, current=True),
+                         IntervalNetSensor(engine, entry.entry_id, device, component, name, current=False)]
+    async_add_entities(entities)
 
 
 class _Base(SensorEntity):
@@ -143,3 +150,62 @@ class ShadowAgreementSensor(_Base):
         return {"interval_start": sh.current.get("interval_start"), "differences": sh.current.get("differences"),
                 "intervals_compared": sh.intervals, "intervals_agreeing": sh.agreeing,
                 "recent_differences": sh.recent_differences, "balance_difference_wh": sh.balance}
+
+
+class MeterConnectionSensor(_Base):
+    """connected / disconnected: the WebSocket session with the Shelly Pro 3EM; ingest counters in the attributes."""
+
+    key = "meter_connection"
+    _attr_translation_key = "meter_connection"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["connected", "disconnected"]
+    _attr_icon = "mdi:lan-connect"
+
+    @property
+    def native_value(self) -> str:
+        assert self.engine.emdata is not None
+        return "connected" if self.engine.emdata.connected else "disconnected"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        assert self.engine.emdata is not None
+        e = self.engine.emdata
+        return {**{k: v for k, v in e.status.items() if k != "connected"}, "host": e.host,
+                "database_logging": e.db is not None}
+
+
+class IntervalNetSensor(_Base):
+    """Net Wh (+ import, - export) of a meter channel in the current / last finished quarter-hour, from the EMData minute
+    records. Keeps the entity ids and attributes of the pyscript version (battery cost automation, energy balance)."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.WATT_HOUR
+    _unrecorded_attributes = frozenset({"history"})
+
+    def __init__(self, engine: Engine, entry_id: str, device: DeviceInfo, component: str, name: str,
+                 current: bool) -> None:
+        self.component, self.channel, self.current = component, name, current
+        self.key = f"{name}_interval_net" if current else f"{name}_interval_last_net"
+        self._attr_name = f"{name.capitalize()} interval net" + ("" if current else " (last)")
+        super().__init__(engine, entry_id, device)
+        self.entity_id = f"sensor.{name}_interval_net_wh" if current else f"sensor.{name}_interval_last_net_wh"
+
+    def _value(self) -> tuple[float, dict] | None:
+        assert self.engine.emdata is not None
+        acc = self.engine.emdata.accounting
+        if not self.current:
+            return acc.last(self.component)
+        if not acc.rec[self.component] and acc.last_seen is None:
+            return None
+        live = EMDATA_LIVE_POWER.get(self.channel)
+        return acc.current(self.component, self.engine.now(), self.engine.num(live) if live else None)
+
+    @property
+    def native_value(self) -> float | None:
+        v = self._value()
+        return None if v is None else v[0]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        v = self._value()
+        return None if v is None else v[1]

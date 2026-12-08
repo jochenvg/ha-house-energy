@@ -3,11 +3,40 @@
     "step": {
       "user": {
         "title": "House energy",
-        "description": "Adds the energy balance, supply stack and allocator in shadow mode: they decide next to the pyscript allocator and never act."
+        "description": "Adds the energy balance, supply stack and allocator in shadow mode: they decide next to the pyscript allocator and never act. The grid meter's EMData ingest is set up under Configure."
       }
     },
     "abort": {
       "single_instance_allowed": "House energy is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Grid meter EMData",
+        "description": "Connects to the Shelly Pro 3EM for its per-minute energy records: quarter-hour net energy per channel and, optionally, logging to the database. Turn pyscript's shelly_ingest off first, so the meter keeps two connections. Database connection string stored: {dsn_set}. Leave the field empty to keep it.",
+        "data": {
+          "emdata_enabled": "Connect to the meter (EMData)",
+          "shelly_host": "Meter address",
+          "shelly_device_id": "Device id (the shelly column in the database)",
+          "database_logging": "Log the minute records to the database",
+          "database_dsn": "Database connection string"
+        }
+      }
+    },
+    "error": {
+      "dsn_required": "Logging needs a database connection string."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "meter_connection": {
+        "name": "Meter connection",
+        "state": {
+          "connected": "Connected",
+          "disconnected": "Disconnected"
+        }
+      }
     }
   }
 }

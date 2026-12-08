@@ -23,6 +23,7 @@ quarter-hour by price and priority, and the controllers that ask it for energy:
 | Part | Running in HA | Integration |
 |---|---|---|
 | Energy balance, supply stack, allocator | pyscript | **shadow**: decides next to pyscript and compares, never acts |
+| Grid meter EMData (Shelly Pro 3EM): quarter-hour net per channel, database logging, gap fill | integration (from 0.2) | **live**: replaces pyscript `shelly_ingest` |
 | Solar controller | pyscript | not yet (library only) |
 | Pool controller | pyscript | not yet (library only) |
 | Climate controller | pyscript | not yet (library only) |
@@ -46,6 +47,38 @@ and the load state sensors.
 After a restart, the integration's energy balance starts with a partial quarter-hour, and so does pyscript's. A
 difference in the first interval after a restart is expected.
 
+### Grid meter EMData (version 0.2)
+
+The integration owns the WebSocket connection to the Shelly Pro 3EM (one connection; HA's Shelly integration keeps its own,
+so the meter has two). It replaces the pyscript app `shelly_ingest` and its module `emdata`, which must be **off** first
+(commented out under `apps:` in `pyscript/config.yaml`, then a restart: a pyscript reload does not stop its tasks).
+
+Set up under **Settings → Devices & services → House energy → Configure**: connect to the meter, its address and device id,
+database logging and the database connection string. The connection string is a password field: it is stored in the config
+entry, never shown back, and an empty answer keeps the stored one.
+
+- **Live minute records** feed the quarter-hour accounting and, with logging on, the TimescaleDB tables `recorder_em1data`.
+- **Replay:** the last two quarter-hours are read back from the meter at each connection and when minutes are missing, so
+  the quarter-hour figures are exact after a restart.
+- **Gap fill** (logging on): every hour, minutes missing in the database (90 days back) are fetched from the meter, oldest
+  first, one request at a time; minutes the meter does not have are marked in `shelly_missing`.
+
+| Sensor | State | Attributes |
+|---|---|---|
+| `sensor.{grid,ac,inverters}_interval_net_wh` | Net Wh so far this quarter-hour (+ import, − export); minutes not yet reported are bridged with the live power | exact/bridged Wh, import/export, minutes received/missing, stale |
+| `sensor.{grid,ac,inverters}_interval_last_net_wh` | Net Wh of the last finished quarter-hour | import/export Wh, minutes, complete, history |
+| `sensor.house_energy_meter_connection` | connected / disconnected | records, rows stored/dropped, gap fill progress |
+
+The entity ids and attributes are those of the pyscript version, so the battery cost automation and the energy balance
+read them unchanged.
+
+### Allocator fixes in 0.2 (also made in the pyscript allocator, so the shadow comparison stays like for like)
+
+- A change of a request's sources or ceiling triggers a new decision (before: only `want` and the controller did).
+- A shared power meter (bedroom 1 + 2 + lounge ACs) is tracked per set of members that are on. Before, when members
+  stopped, a remaining member was given the whole group's mean of the last interval (found in the load test of
+  2026-12-08: bedroom 2 was counted at 933 Wh instead of about 350 Wh and denied).
+
 ### Next steps
 
 1. **Run in shadow for about a day.** When `intervals_agreeing` equals `intervals_compared` (apart from restarts), the
@@ -59,8 +92,9 @@ difference in the first interval after a restart is expected.
 ## Not in this repository
 
 - **`pyscript/config.yaml`**: it holds credentials.
-- **The owner's other pyscript apps** (blinds, lights, UPS, Shelly ingest into the database, `emdata`): not part of
-  energy control.
+- **The owner's other pyscript apps** (blinds, lights, UPS, `timescaledb`): not part of energy control.
+- **The retired `shelly_ingest` app and `emdata` module** stay on the HA host (off) until the integration has run for a
+  while; their logic is in `custom_components/house_energy/{emdata,db}.py` and `logic/emdata.py`.
 
 ## Development
 

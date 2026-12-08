@@ -37,6 +37,12 @@ def need_wh(peak_w: float, committed_wh: float | None, first_interval: bool) -> 
     return peak_w * H
 
 
+def group_source(meter: str, members_on: Iterable[str]) -> str:
+    """Tracking source of a shared meter: one per set of members that are on. When a member starts or stops, the meter's
+    history belongs to another set, so the split falls back to the current measurement until it has 5 min of its own."""
+    return f"group:{meter}|{','.join(sorted(members_on))}"
+
+
 def group_share_w(group_mean_w: float, peaks_on: Mapping[str, float], key: str) -> float | None:
     """A shared meter's mean power split over the members that are on, by their peaks (None if not computable)."""
     total = sum(peaks_on.values())
