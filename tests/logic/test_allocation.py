@@ -1,6 +1,5 @@
 import pytest
-
-from house_energy.allocation import H, Request, allocate, group_share_w, marginal_price, need_wh
+from logic.allocation import H, Request, allocate, group_share_w, marginal_price, need_wh
 
 PV = {"source": "pv", "wh": 300.0, "price": 0.06}
 BAT = {"source": "battery", "wh": 400.0, "price": 0.12}

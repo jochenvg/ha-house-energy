@@ -1,9 +1,8 @@
 from datetime import timedelta
 
 import pytest
-from conftest import local
-
-from house_energy import pool as p
+from helpers import local
+from logic import pool as p
 
 
 def test_circulation_day_and_must_run():

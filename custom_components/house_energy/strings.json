@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "House energy",
+        "description": "Adds the energy balance, supply stack and allocator in shadow mode: they decide next to the pyscript allocator and never act."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "House energy is already set up."
+    }
+  }
+}

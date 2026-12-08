@@ -11,31 +11,48 @@ quarter-hour by price and priority, and the controllers that ask it for energy:
 
 | Path | What it is |
 |---|---|
+| `custom_components/house_energy/` | The Home Assistant integration `house_energy` (being built; see Status). |
+| `custom_components/house_energy/logic/` | All control logic as plain Python with no Home Assistant imports. Each value is passed in as an argument. The integration and the tests both use this one copy. |
 | `ha/pyscript/` | The pyscript apps and modules **as deployed today** (the running system). |
 | `ha/packages/` | The Home Assistant packages they depend on: settings helpers, load state, device scripts with the pool interlock, overload protection, prices, occupancy. |
-| `src/house_energy/` | The control logic as a plain Python library with no Home Assistant imports. Each value pyscript reads from a state is an explicit argument. |
-| `tests/` | Unit tests for the library. They pin the decisions agreed so far (hysteresis, merit order, must-run, interlock, charge sizing). |
+| `tests/logic/` | Unit tests for the logic. They pin the decisions agreed so far (hysteresis, merit order, must-run, interlock, charge sizing). |
+| `tests/component/` | The integration running in a test Home Assistant. |
 
 ## Status
 
-**Step 1 (this commit):** version control, plus the logic extracted and tested.
+| Part | Running in HA | Integration |
+|---|---|---|
+| Energy balance, supply stack, allocator | pyscript | **shadow**: decides next to pyscript and compares, never acts |
+| Solar controller | pyscript | not yet (library only) |
+| Pool controller | pyscript | not yet (library only) |
+| Climate controller | pyscript | not yet (library only) |
 
-- The deployed system still runs the pyscript code in `ha/`, which was deployed by hand.
-- The library is a faithful copy of that logic and is **not yet used** by it. Until the custom component replaces
-  pyscript, a change to a controller has to be made in both places.
+### Shadow mode (version 0.1)
+
+The integration reads the same inputs as the pyscript allocator and decides the same way. It publishes its decisions
+under its own sensors and **writes nothing**: no `load_state_set` events and no service calls. A test checks this.
+
+| Sensor | State | Attributes |
+|---|---|---|
+| `sensor.house_energy_balance_interval` | Solar surplus Wh so far in the current quarter-hour | All parts of the balance, `now_w` |
+| `sensor.house_energy_balance_last_interval` | Solar surplus Wh of the last finished quarter-hour | All parts of the balance, `history` |
+| `sensor.house_energy_supply_stack` | Price of the first available Wh next quarter-hour | `tranches` |
+| `sensor.house_energy_allocator` | Number of granted loads | `grants`, `marginal_price`, `would_stop` |
+| `sensor.house_energy_shadow_agreement` | `agree` / `differ` / `waiting` against `sensor.energy_allocator` | Per-load differences; intervals compared and agreeing (last 24 h); balance difference against `sensor.energy_balance_last_interval` |
+
+Two inputs still come from pyscript: the PV forecast for the next quarter-hour (`sensor.pv_expected_next_interval_wh`)
+and the load state sensors.
+
+After a restart, the integration's energy balance starts with a partial quarter-hour, and so does pyscript's. A
+difference in the first interval after a restart is expected.
 
 ### Next steps
 
-1. **One custom component, `house_energy`.**
-   - The allocator, energy balance and supply stack form its core; each controller (Climate, Pool, Solar) is a
-     config sub-entry.
-   - It provides real entities (sensors, switches, numbers, selects) with unique ids and a device per controller.
-   - Settings move into options flows.
-   - Requests and grants are passed in-process instead of through `sensor.load_state_*` attributes.
-2. **Migrate one controller at a time, in shadow mode.**
-   - The component publishes its decisions next to the pyscript ones without acting; the two are compared for a day,
-     then swapped.
-   - Order: allocator and energy balance, Solar, Pool, Climate.
+1. **Run in shadow for about a day.** When `intervals_agreeing` equals `intervals_compared` (apart from restarts), the
+   integration takes over: it writes the grants and the pyscript allocator, balance and supply stack are switched off.
+2. **The controllers follow one at a time, each in shadow first:** Solar, then Pool, then Climate.
+   - Each becomes a config sub-entry with real entities (switches, numbers, selects) and an options flow.
+   - Requests and grants are then passed in-process instead of through `sensor.load_state_*` attributes.
 3. **The YAML device scripts stay for now** (`load_start_climate`, `pool_*_start/stop` with the interlock), so that
    manual use stays safe whoever calls them.
 
@@ -47,8 +64,11 @@ quarter-hour by price and priority, and the controllers that ask it for energy:
 
 ## Development
 
+Python 3.14, as in the deployed Home Assistant. The test harness `pytest-homeassistant-custom-component` pins a
+Home Assistant release that can lag the deployed one by a release or two.
+
 ```sh
-python -m venv .venv && .venv/bin/pip install -e '.[test]'
+python3.14 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 .venv/bin/pytest
 .venv/bin/ruff check .
 ```

@@ -1,0 +1,13 @@
+{
+  "domain": "house_energy",
+  "name": "House energy",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/jochenvg/ha-house-energy",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/jochenvg/ha-house-energy/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
