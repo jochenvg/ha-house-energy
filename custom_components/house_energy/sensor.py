@@ -8,12 +8,12 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseEnergyConfigEntry
-from .const import DOMAIN, EMDATA_LIVE_POWER, SIGNAL_UPDATE
+from .const import EMDATA_LIVE_POWER, SIGNAL_UPDATE, device_info
 from .engine import Engine
 from .logic.emdata import CHANNELS
 
@@ -23,8 +23,7 @@ PRICE_UNIT = "EUR/kWh"
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     engine = entry.runtime_data
-    device = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name="House energy", manufacturer="ha-house-energy",
-                        model="Allocator (shadow)", entry_type=DeviceEntryType.SERVICE)
+    device = device_info(entry.entry_id)
     entities: list[SensorEntity] = [
         BalanceSensor(engine, entry.entry_id, device, current=True),
         BalanceSensor(engine, entry.entry_id, device, current=False),

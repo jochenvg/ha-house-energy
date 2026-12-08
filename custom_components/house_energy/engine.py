@@ -15,6 +15,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change, async_track_time_interval
 from homeassistant.util import dt as dt_util
@@ -26,9 +27,11 @@ from .emdata import EmDataIngest
 from .logic import INTERVAL
 from .logic.allocation import H, Request, allocate, group_share_w, group_source, need_wh
 from .logic.balance import EnergyBalance, iso
+from .logic.devices import Device, validate
 from .logic.emdata import IntervalAccounting
 from .logic.stack import StackInputs, build, consumption_w, tou_sign
 from .logic.tracker import PowerTracker
+from .settings import SettingsStore
 
 _LOGGER = logging.getLogger(__name__)
 BALANCE_SRC = "balance:grid_to_battery"
@@ -45,6 +48,13 @@ class Engine:
     def __init__(self, hass: HomeAssistant, options: dict | None = None) -> None:
         self.hass = hass
         options = options or {}
+        self.options = dict(options)  # the entry options this engine was built with: a change reloads the entry
+        self.occupancy = options.get(c.OPT_OCCUPANCY) or c.DEFAULT_OCCUPANCY
+        self.outdoor = options.get(c.OPT_OUTDOOR) or c.DEFAULT_OUTDOOR
+        self.weather = options.get(c.OPT_WEATHER) or c.DEFAULT_WEATHER
+        self.settings = SettingsStore(hass)
+        self.devices: dict[str, Device] = {}
+        self.device_errors: list[tuple[str, str]] = []
         self.emdata: EmDataIngest | None = None
         if options.get(c.OPT_EMDATA):
             dsn = (options.get(c.OPT_DSN) or "").strip()
@@ -117,6 +127,19 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             _LOGGER.debug("History unavailable: %s %s", type(e).__name__, e)
             return None
+
+    # ---- devices (config sub-entries). Not used for decisions yet: the shadow still follows pyscript's load registry.
+    @callback
+    def set_devices(self, devices: dict[str, Device]) -> None:
+        self.devices = devices
+        self.device_errors = validate(devices)
+        if self.device_errors:
+            text = "; ".join(f"{devices[i].name if i in devices else i}: {e}" for i, e in self.device_errors)
+            _LOGGER.warning("House energy devices are inconsistent: %s", text)
+            ir.async_create_issue(self.hass, c.DOMAIN, "devices_invalid", is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                                  translation_key="devices_invalid", translation_placeholders={"errors": text})
+        else:
+            ir.async_delete_issue(self.hass, c.DOMAIN, "devices_invalid")
 
     # ---- lifecycle
     @callback

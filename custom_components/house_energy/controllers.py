@@ -79,8 +79,6 @@ AC_POWER = {
     "bedroom_3_ac": ["sensor.bedroom_3_ac_power", "sensor.bedroom_4_ac_mains_power"],
     "bedroom_4_ac": ["sensor.bedroom_3_ac_power", "sensor.bedroom_4_ac_mains_power"],
 }
-OUTDOOR = "sensor.lounge_lounge_1_ac_outdoor_temperature"
-WEATHER = "weather.home"
 
 
 class ComfortController(_Controller):
@@ -111,16 +109,17 @@ class ComfortController(_Controller):
         """Hourly: learn the cooling rate k per room (7 days of hourly statistics) and read the hourly forecast."""
         if now - self.model_at < 3600:
             return
+        e = self.engine
         end = dt_util.utc_from_timestamp(now)
-        ids = [OUTDOOR] + sorted({x for v in ROOMS.values() for x in v} | {x for v in AC_POWER.values() for x in v})
+        ids = [e.outdoor] + sorted({x for v in ROOMS.values() for x in v} | {x for v in AC_POWER.values() for x in v})
         stats = await self.engine.statistics(end - timedelta(days=7), end, ids)
         if stats is None:
             return
-        self.k = cooling.learn_k(stats, OUTDOOR, ROOMS, AC_POWER, dt_util.get_default_time_zone())
+        self.k = cooling.learn_k(stats, e.outdoor, ROOMS, AC_POWER, dt_util.get_default_time_zone())
         try:
-            resp = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": WEATHER, "type": "hourly"},
+            resp = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": e.weather, "type": "hourly"},
                                                        blocking=True, return_response=True)
-            fc = (resp or {}).get(WEATHER, {}).get("forecast", [])
+            fc = (resp or {}).get(e.weather, {}).get("forecast", [])
             self.tout_fc = [((f["datetime"] if isinstance(f["datetime"], datetime) else datetime.fromisoformat(f["datetime"])
                               ).timestamp(), float(f["temperature"])) for f in fc if f.get("temperature") is not None]
         except Exception as e:  # noqa: BLE001
@@ -129,7 +128,7 @@ class ComfortController(_Controller):
 
     def step(self, now: float) -> None:
         e = self.engine
-        occupied = e.is_state("binary_sensor.house_occupancy", "on")
+        occupied = e.is_state(e.occupancy, "on")
         pol = self.policy(occupied)
         enabled = e.is_state("input_boolean.comfort_controller_enabled", "on")
         soc = e.num("sensor.batteries_state_of_capacity")
@@ -170,7 +169,7 @@ class ComfortController(_Controller):
                           "reason": why, "action": action}
         local = self.local(now)
         start_ts = cf.day_start_ts(local, dt_util.get_default_time_zone())
-        fallback = e.num(OUTDOOR, 12.0) or 12.0
+        fallback = e.num(e.outdoor, 12.0) or 12.0
         projected = {}
         for key in ROOMS:
             t = self.room_temp(key)

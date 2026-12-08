@@ -1,0 +1,205 @@
+"""The house's devices and the dependencies between them (config sub-entries), free of Home Assistant.
+
+Roles:
+- ``load``: a managed load. A controller asks the allocator for energy for it (ACs, pool pump, pool heat pump, battery
+  grid charge).
+- ``follower``: runs exactly while its leader runs (pH/ORP follows the pool pump). It has exactly one leader.
+- ``mains``: a supply switch for other devices (pool pump mains, heat pump mains, bedroom 4 AC mains).
+
+A device ``requires`` other devices: they must be on before it starts, and it must stop when one of them goes off. A
+requirement counts as ready once it has run for its ``ready_after_s`` (the pool pump: 120 s, so the flow is established
+before the heat pump starts) and the device itself is available (a pump behind a mains comes online after the mains
+switches on: ``start_timeout_s``).
+
+Start order: requirements first (recursively), then the device, then its followers. Stop order: the reverse: everything
+that depends on the device (followers and devices that require it, recursively) first, then the device.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+ROLES = ("load", "follower", "mains")
+CONTROLLERS = ("comfort", "pool", "solar")
+# mains policies: on only while a dependent runs | on while its dependents are allowed to run (it powers more than the
+# load: the heat pump mains feeds the pool temperature sensor) | switched on when needed, never cut by us
+MAINS_POLICIES = ("with_dependents", "while_allowed", "keep_on")
+
+
+@dataclass(frozen=True)
+class Device:
+    id: str
+    name: str
+    key: str  # stable short name (bedroom_1_ac, pool_pump): the load key the allocator and pyscript use
+    role: str
+    entity: str
+    controller: str | None = None  # loads: the controller that asks for energy for it
+    priority: int = 5  # loads: 1..10, higher wins in a shortage
+    power_w: float = 0.0  # peak draw, for the allocator
+    power_sensor: str | None = None  # its own power reading
+    shared_power_sensor: str | None = None  # a meter it shares with other devices (the AC Shelly)
+    temperature_sensors: tuple[str, ...] = ()  # comfort loads: the room temperature (averaged)
+    setpoint_offset: float = 0.0  # comfort loads: added to the target to get the AC setpoint
+    requires: tuple[str, ...] = ()
+    follows: str | None = None  # followers: the leader
+    ready_after_s: int = 0  # dependents may start once this device has run this long
+    start_timeout_s: int = 60  # wait this long for the device to become available after its requirements are on
+    presets: dict[str, Any] = field(default_factory=dict)  # entity -> value, set just before start
+    stop_sensor: str | None = None  # stop is verified when this power sensor drops below stop_below_w
+    stop_below_w: float = 1.0
+    stop_timeout_s: int = 30
+    mains_policy: str | None = None  # mains only
+    force_off_after_restore: bool = False  # mains only: after a restore, switch dependents off if they resume
+
+    @classmethod
+    def from_data(cls, device_id: str, data: Mapping[str, Any]) -> Device:
+        names = cls.__dataclass_fields__
+        kw = {k: v for k, v in data.items() if k in names and k != "id"}
+        kw.setdefault("key", device_id)
+        kw.setdefault("name", kw["key"])
+        for k in ("requires", "temperature_sensors"):
+            if k in kw:
+                kw[k] = tuple(kw[k] or ())
+        for k in ("controller", "follows", "power_sensor", "shared_power_sensor", "stop_sensor", "mains_policy"):
+            if k in kw and not kw[k]:
+                kw[k] = None
+        for k in ("priority", "ready_after_s", "start_timeout_s", "stop_timeout_s"):
+            if k in kw and kw[k] is not None:
+                kw[k] = int(kw[k])
+        for k in ("power_w", "stop_below_w", "setpoint_offset"):
+            if k in kw and kw[k] is not None:
+                kw[k] = float(kw[k])
+        kw["presets"] = dict(kw.get("presets") or {})
+        return cls(id=device_id, **kw)
+
+    def edges(self) -> tuple[str, ...]:
+        """The devices this one depends on: its requirements and its leader."""
+        return self.requires + ((self.follows,) if self.follows else ())
+
+
+def validate(devices: Mapping[str, Device]) -> list[tuple[str, str]]:
+    """Errors as (device id, error key). Empty when the set is consistent."""
+    errors: list[tuple[str, str]] = []
+    entities: dict[str, str] = {}
+    for d in devices.values():
+        if d.role not in ROLES:
+            errors.append((d.id, "bad_role"))
+        if d.entity in entities:
+            errors.append((d.id, "duplicate_entity"))
+        entities.setdefault(d.entity, d.id)
+        if d.id in d.requires:
+            errors.append((d.id, "requires_itself"))
+        if any(r not in devices for r in d.requires):
+            errors.append((d.id, "unknown_requirement"))
+        if d.role == "follower":
+            if not d.follows:
+                errors.append((d.id, "follower_needs_leader"))
+            elif d.follows not in devices:
+                errors.append((d.id, "unknown_leader"))
+            elif devices[d.follows].role == "mains":
+                errors.append((d.id, "leader_is_mains"))
+        elif d.follows:
+            errors.append((d.id, "only_followers_follow"))
+        if d.role == "load" and d.controller not in CONTROLLERS:
+            errors.append((d.id, "load_needs_controller"))
+        if d.role == "mains" and d.mains_policy not in MAINS_POLICIES:
+            errors.append((d.id, "mains_needs_policy"))
+    cyc = cycle(devices)
+    if cyc:
+        errors.append((cyc[0], "cycle"))
+    return errors
+
+
+def cycle(devices: Mapping[str, Device]) -> list[str]:
+    """A dependency loop as the list of device ids on it, or [] when there is none."""
+    WHITE, GREY, BLACK = 0, 1, 2
+    colour = dict.fromkeys(devices, WHITE)
+    stack: list[str] = []
+
+    def visit(i: str) -> list[str]:
+        colour[i] = GREY
+        stack.append(i)
+        for j in devices[i].edges():
+            if j not in devices:
+                continue
+            if colour[j] == GREY:
+                return stack[stack.index(j):]
+            if colour[j] == WHITE:
+                found = visit(j)
+                if found:
+                    return found
+        stack.pop()
+        colour[i] = BLACK
+        return []
+
+    for i in sorted(devices):
+        if colour[i] == WHITE:
+            found = visit(i)
+            if found:
+                return found
+    return []
+
+
+def followers(devices: Mapping[str, Device], device_id: str) -> list[str]:
+    return sorted(d.id for d in devices.values() if d.follows == device_id)
+
+
+def dependents(devices: Mapping[str, Device], device_id: str) -> set[str]:
+    """Everything that must stop when this device stops: followers and devices that require it, recursively."""
+    out: set[str] = set()
+    todo = [device_id]
+    while todo:
+        i = todo.pop()
+        for d in devices.values():
+            if d.id not in out and (i in d.requires or d.follows == i):
+                out.add(d.id)
+                todo.append(d.id)
+    return out
+
+
+def requirements(devices: Mapping[str, Device], device_id: str) -> list[str]:
+    """Everything that must be on before this device starts, requirements of requirements first."""
+    order: list[str] = []
+
+    def visit(i: str) -> None:
+        for r in devices[i].requires:
+            if r in devices and r not in order:
+                visit(r)
+                order.append(r)
+
+    visit(device_id)
+    return order
+
+
+def start_order(devices: Mapping[str, Device], device_id: str) -> list[str]:
+    """Requirements (deepest first), the device, then its followers (each with its own requirements first)."""
+    order = requirements(devices, device_id) + [device_id]
+    for f in followers(devices, device_id):
+        order += [r for r in requirements(devices, f) if r not in order] + [f]
+    return order
+
+
+def stop_order(devices: Mapping[str, Device], device_id: str) -> list[str]:
+    """Dependents first, those furthest from the device first, then the device itself."""
+    deps = dependents(devices, device_id)
+
+    def depth(i: str) -> int:  # longest chain from device_id to i
+        d = devices[i]
+        ups = [u for u in d.edges() if u == device_id or u in deps]
+        return 1 + max((0 if u == device_id else depth(u)) for u in ups)
+
+    return sorted(deps, key=lambda i: (-depth(i), i)) + [device_id]
+
+
+def blocked(devices: Mapping[str, Device], device_id: str, on: Iterable[str]) -> list[str]:
+    """The requirements (and leader) of a device that are not on: the watchdog stops a running device with any."""
+    running = set(on)
+    return [r for r in devices[device_id].edges() if r not in running]
+
+
+def extra_power_w(devices: Mapping[str, Device], device_id: str, on: Iterable[str]) -> float:
+    """What starting this device adds: its own power plus that of requirements and followers not running yet."""
+    running = set(on)
+    return sum(devices[i].power_w for i in start_order(devices, device_id) if i not in running)
