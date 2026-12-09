@@ -1,8 +1,11 @@
 """The integration's engine: reads Home Assistant states, runs the logic, keeps the results for the sensors.
 
-SHADOW ONLY: this version never writes anything (no load_state_set events, no service calls except the weather forecast
-read). It decides exactly what the pyscript allocator and controllers decide, publishes it under its own sensors and
-compares the two (ShadowComparison for the allocator, logic.shadow.Comparison per controller).
+Two modes (option "live"):
+- shadow: nothing is written (no load_state_set events, no service calls except the weather forecast read). It decides
+  exactly what the pyscript allocator and controllers decide, publishes it under its own sensors and compares the two
+  (ShadowComparison for the allocator, logic.shadow.Comparison per controller).
+- live: the pyscript apps are off and this integration acts in their place: grants and requests into the loads' records,
+  the device scripts, the battery settings and the forecast correction; the supply stack uses its own PV nowcast.
 """
 
 from __future__ import annotations
@@ -53,6 +56,8 @@ class Engine:
         self.occupancy = options.get(c.OPT_OCCUPANCY) or c.DEFAULT_OCCUPANCY
         self.outdoor = options.get(c.OPT_OUTDOOR) or c.DEFAULT_OUTDOOR
         self.weather = options.get(c.OPT_WEATHER) or c.DEFAULT_WEATHER
+        self.live = bool(options.get(c.OPT_LIVE))  # act; otherwise shadow next to pyscript
+        self._grants_written: dict[str, tuple | None] = {}
         self.settings = SettingsStore(hass)
         self.devices: dict[str, Device] = {}
         self.device_errors: list[tuple[str, str]] = []
@@ -197,7 +202,7 @@ class Engine:
                 self.emdata.tick(self.now())
             self.balance.advance(self.now(), self._annotate)
             self.stack = self.build_stack(self.now())
-            if self.balance.last is not None:
+            if self.balance.last is not None and not self.live:
                 self.shadow.compare_balance(self.balance.last, self.attrs(c.PYSCRIPT_BALANCE_LAST))
         except Exception:
             _LOGGER.exception("Energy balance tick failed")
@@ -207,7 +212,7 @@ class Engine:
         nstart = (int(now) // INTERVAL + 1) * INTERVAL
         local = dt_util.as_local(dt_util.utc_from_timestamp(nstart))
         return StackInputs(
-            pv_dc_wh=self.num(c.PV_NEXT_INTERVAL),
+            pv_dc_wh=self.nowcast.state if self.live else self.num(c.PV_NEXT_INTERVAL),
             consumption_w=consumption_w(self.balance.last, self.balance.current()),
             tou=tou_sign(self.attrs(c.TOU_PERIODS), local),
             soc=self.num(c.SOC),
@@ -325,7 +330,7 @@ class Engine:
                 sources=info[k]["req"].get("sources") or ["pv", "battery", "grid"]))
         grants, left = allocate(reqs, sinfo.get("tranches") or [])
         for k, g in grants.items():
-            g.update(needs[k], until=iso(for_start + INTERVAL), shadow=True)
+            g.update(needs[k], until=iso(for_start + INTERVAL), shadow=not enforce)
         granted = [g for g in grants.values() if g["state"] == "granted"]
         total = sum(g["need_wh"] for g in granted)
         return {
@@ -338,6 +343,35 @@ class Engine:
             "running_unrequested": [k for k in c.LOADS if info[k]["on"] and not info[k]["manual"] and k not in requested],
             "tranches_left": [{"source": t["source"], "price": t["price"], "left_wh": round(t["left"], 1)} for t in left],
         }
+
+    # ---- live: the writes (the same as pyscript's: load_state_set events and the device scripts)
+    def write_load_state(self, key: str, patch: dict, who: str, now: float) -> None:
+        self.hass.bus.async_fire(c.LOAD_STATE_EVENT, {"key": key, "patch": patch, "nonce": f"{who}-{key}-{now}"})
+
+    def write_request(self, key: str, d: dict, req: dict, now: float) -> None:
+        """A controller's request into the load's record, when it changed (fields as pyscript compares them)."""
+        old = d.get("request") or {}
+        if any(old.get(x) != req.get(x) for x in ("controller", "want", "mode", "setpoint", "ceiling", "sources", "policy")):
+            self.write_load_state(key, {"request": dict(req, at=iso(now))}, req.get("controller") or "house_energy", now)
+
+    def write_grants(self, grants: dict[str, dict], now: float) -> None:
+        """Grants into the loads' records when their state, end or price changed (a vanished grant is cleared)."""
+        for k in c.LOADS:
+            new = grants.get(k)
+            sig = None if new is None else (new["state"], new["until"], new.get("marginal_price"))
+            if sig == self._grants_written.get(k):
+                continue
+            self.write_load_state(k, {"grant": None if new is None else dict(new, decided_at=iso(now))}, "allocator", now)
+            self._grants_written[k] = sig
+
+    def call(self, domain: str, service: str, data: dict) -> None:
+        """Fire and forget (the device scripts take up to a minute; their outcome shows in the load's record)."""
+        self.hass.async_create_task(self.hass.services.async_call(domain, service, data, blocking=False))
+
+    def acting(self, controller: str) -> bool:
+        """Live, and the controller's main switch and act switch are on."""
+        return self.live and self.is_state(c.CONTROLLER_ENABLED.format(controller), "on") \
+            and self.is_state(c.ACT.format(controller), "on")
 
     def _requests_signature(self) -> tuple:
         out = []
@@ -368,7 +402,9 @@ class Engine:
             self._requests_sig = sig
             if decided is not None:
                 self.allocation = decided
-            if self.allocation is not None:
+                if self.live:
+                    self.write_grants(decided["grants"], now)
+            if self.allocation is not None and not self.live:
                 self.shadow.compare_grants(self.allocation, self.attrs(c.PYSCRIPT_ALLOCATOR))
         except Exception:
             _LOGGER.exception("Allocator tick failed")
@@ -382,7 +418,7 @@ class Engine:
             now = self.now()
             self.nowcast.step(now)
             theirs = self.hass.states.get(self.nowcast.pyscript_entity)
-            if theirs is not None:
+            if theirs is not None and not self.live:
                 self.nowcast.compare(now, theirs)
         except Exception:
             _LOGGER.exception("PV nowcast tick failed")
@@ -400,7 +436,9 @@ class Engine:
     async def _run(self, ctrl: Any, now: float, theirs: State | None = None) -> None:
         try:
             ctrl.step(now)
-            if theirs is not None:
+            if self.live:
+                ctrl.act(now)
+            elif theirs is not None:
                 ctrl.compare(now, theirs)
         except Exception:
             _LOGGER.exception("%s controller step failed", ctrl.name)
@@ -410,9 +448,9 @@ class Engine:
         now = self.now()
         await self._refresh(now)
         for ctrl in (self.comfort, self.pool):
-            if not ctrl.pyscript_fresh(now):
+            if self.live or not ctrl.pyscript_fresh(now):
                 await self._run(ctrl, now)
-        if not self.solar.pyscript_fresh(now) and now - (self.solar.last_own or 0) >= c.SOLAR_TICK_S:
+        if (self.live or not self.solar.pyscript_fresh(now)) and now - (self.solar.last_own or 0) >= c.SOLAR_TICK_S:
             self.solar.last_own = now
             await self._run(self.solar, now)
         async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
@@ -421,7 +459,7 @@ class Engine:
     def _pyscript_published(self, event: Event[EventStateChangedData]) -> None:
         new = event.data["new_state"]
         ctrl = self.controllers.get(event.data["entity_id"])
-        if new is None or ctrl is None:
+        if new is None or ctrl is None or self.live:
             return
 
         async def run() -> None:
@@ -435,11 +473,15 @@ class Engine:
     async def _correction_compute(self, _now: datetime) -> None:
         try:
             await self.solar.compute_correction(self.now())
+            if self.live:
+                self.solar.apply_correction()
         except Exception:
             _LOGGER.exception("Forecast correction (shadow) failed")
 
     @callback
     def _correction_compare(self, _now: datetime) -> None:
+        if self.live:
+            return
         self.solar.compare_correction(self.now())
         async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
 

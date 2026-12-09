@@ -9,28 +9,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_capture_events
 
-from custom_components.house_energy.engine import Engine
 from tests.component.test_integration import seed, setup, tick
 
 EVENING = datetime(2026, 12, 8, 21, 0, 5, tzinfo=dt_util.UTC)  # 21:00 Lisbon
 NOON = datetime(2026, 12, 8, 12, 30, 0, tzinfo=dt_util.UTC)
 ROOMS = ["bedroom_1_ac", "bedroom_2_ac", "bedroom_3_ac", "bedroom_4_ac", "lounge_1_ac"]
-
-
-@pytest.fixture
-def recorder(monkeypatch):
-    """Fake recorder: hourly statistics and the pool pump's state history."""
-    data: dict = {"stats": {}, "changes": []}
-
-    async def statistics(self, start, end, ids):
-        return {i: data["stats"].get(i, []) for i in ids}
-
-    async def state_changes(self, entity_id, start, end):
-        return data["changes"]
-
-    monkeypatch.setattr(Engine, "statistics", statistics)
-    monkeypatch.setattr(Engine, "state_changes", state_changes)
-    return data
 
 
 def seed_comfort(hass: HomeAssistant, until: str) -> None:

@@ -1,10 +1,12 @@
-"""The controllers in SHADOW: comfort, pool, solar and the PV nowcast (pyscript: apps/{comfort,pool,solar,pv_nowcast}.py).
+"""The controllers: comfort, pool, solar and the PV nowcast (pyscript: apps/{comfort,pool,solar,pv_nowcast}.py).
 
-Each reads the same Home Assistant states as its pyscript version, decides with the shared logic and publishes the decision
-under its own sensor. None of them writes: no load_state_set events, no climate/switch/number/script calls. The only
-service call is weather.get_forecasts, a read.
+Each reads the same Home Assistant states as its pyscript version, decides with the shared logic (step) and publishes the
+decision under its own sensor. Live (option "live"), act() then does what pyscript did: the request into the load's record
+(load_state_set, when it changed) and the device scripts / battery settings, behind the controller's act switch and with
+the same rate limits (one AC start per cycle, a command per device at most every 3 min, battery settings every 14 min).
+In shadow (not live) nothing is written; the only service call is weather.get_forecasts, a read.
 
-Comparison: when the pyscript controller publishes (its sensor updates), the shadow controller decides from the same states
+Comparison (shadow): when the pyscript controller publishes (its sensor updates), the shadow controller decides from the same states
 at the same moment and compares the decisions (logic.shadow.Comparison). Without a fresh pyscript sensor (pyscript turned
 off) the controller runs on its own timer.
 """
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+RETRY_S = 180  # a command for the same device is not repeated within this (the scripts take up to a minute)
 GRACE_S = 120  # a missing/denied grant stops our load only after this long
 FRESH_S = 75  # a pyscript sensor updated within this is "running": the shadow decides on its updates, not on a timer
 
@@ -48,6 +51,23 @@ class _Controller:
         self.state: Any = None
         self.attributes: dict[str, Any] = {}
         self.ungranted_since: dict[str, float] = {}
+        self.last_cmd: dict[str, float] = {}
+        self.requests: list[tuple[str, dict, dict]] = []  # (load key, its record, request): written live when changed
+        self.planned: list[tuple[str, str, dict, bool]] = []  # (device key, script, data, urgent)
+
+    def act(self, now: float) -> None:
+        """Live: write the requests, run the planned scripts (act switch on, not repeated within RETRY_S unless urgent)."""
+        for key, d, req in self.requests:
+            self.engine.write_request(key, d, req, now)
+        acting = self.engine.acting(self.name)
+        done = []
+        for dev, script, data, urgent in self.planned:
+            if acting and (urgent or now - self.last_cmd.get(dev, 0) >= RETRY_S):
+                self.last_cmd[dev] = now
+                self.engine.call("script", script, data)
+                _LOGGER.info("%s %s: %s %s", self.name.capitalize(), dev, script, data)
+                done.append(script)
+        self.attributes.update(act=acting, commanded=done)
 
     def pyscript_fresh(self, now: float) -> bool:
         s = self.hass.states.get(self.pyscript_entity)
@@ -133,6 +153,7 @@ class ComfortController(_Controller):
         enabled = e.is_state("input_boolean.comfort_controller_enabled", "on")
         soc = e.num("sensor.batteries_state_of_capacity")
         rooms = {}
+        self.requests, self.planned = [], []
         for key in ROOMS:
             d = e.load_data(key)
             cs = self.hass.states.get((d.get("links") or {}).get("control") or "")
@@ -143,6 +164,7 @@ class ComfortController(_Controller):
             ours = is_on and by == "comfort"
             temp = self.room_temp(key)
             mode, target, why = cf.demand(pol, temp, ac_state if ours else None)
+            req_policy, req_sources, req_ceiling = pol.name, pol.sources, pol.ceiling
             if mode is None and not manual and enabled and not occupied:
                 was_banking = ours and ac_state == "heat" and (d.get("request") or {}).get("policy") == "banking"
                 b = cf.banking(e.is_state("input_boolean.comfort_banking", "on"), temp, was_banking, soc,
@@ -150,6 +172,7 @@ class ComfortController(_Controller):
                                e.num("input_number.comfort_banking_min_battery_soc"))
                 if b is not None:
                     mode, target, why = "heat", b[0], b[1]
+                    req_policy, req_sources = "banking", ["pv"]  # solar only, never battery or grid
             if manual:
                 mode, why = None, "manual run: left alone"
             if not enabled:
@@ -164,6 +187,16 @@ class ComfortController(_Controller):
             current_sp = ((d.get("start") or {}).get("settings") or {}).get("temperature")
             act = cf.climate_action(enabled, ours, is_on, ac_state, mode, ok, grace, current_sp, sp)
             action = {"stop": "load_stop_climate", "start": "load_start_climate", "reset": "load_start_climate"}.get(act or "")
+            self.requests.append((key, d, {"controller": "comfort", "want": mode is not None, "mode": mode, "setpoint": sp,
+                                           "ceiling": req_ceiling, "sources": req_sources, "policy": req_policy,
+                                           "reason": why}))
+            if act == "stop":
+                self.planned.append((key, action, {"key": key, "by": "comfort", "reason": why if mode is None
+                                                   else f"grant {grant.get('state', 'missing')}"}, False))
+            elif act is not None:
+                self.planned.append((key, action, {"key": key, "by": "comfort", "hvac_mode": mode, "temperature": sp,
+                                                   "reason": ("re-set " if act == "reset" else "") + f"{pol.name}: {why}"},
+                                     False))
             rooms[key] = {"temp": None if temp is None else round(temp, 2), "ac": ac_state, "by": by,
                           "want": mode is not None, "mode": mode, "setpoint": sp, "grant": grant.get("state"),
                           "reason": why, "action": action}
@@ -182,6 +215,23 @@ class ComfortController(_Controller):
         self.attributes = {"policy": pol.name, "occupied": occupied, "enabled": enabled, "rooms": rooms, "updated": iso(now),
                            **ann, "projected_08h": projected, "cooling_k": self.k,
                            "outdoor_forecast_min": min(fc_min) if fc_min else None}
+
+    def act(self, now: float) -> None:
+        """At most ONE start (AC off -> on) per cycle: parallel starts would each pass the safe-start budget check of
+        load_start_climate before the others are registered (five starts in one cycle in the live test of 2026-12-08)."""
+        rooms = self.attributes.get("rooms") or {}
+        started, keep = False, []
+        for p in self.planned:
+            r = rooms.get(p[0]) or {}
+            is_start = p[1] == "load_start_climate" and r.get("ac") in ("off", "unavailable", "unknown")
+            if is_start and started:
+                r["action"] = f"{p[1]} (waiting: one start per cycle)"
+                continue
+            if is_start and now - self.last_cmd.get(p[0], 0) >= RETRY_S and self.engine.acting(self.name):
+                started = True
+            keep.append(p)
+        self.planned = keep
+        super().act(now)
 
     def compare(self, now: float, theirs: State) -> None:
         their_rooms = theirs.attributes.get("rooms") or {}
@@ -271,6 +321,21 @@ class PoolController(_Controller):
         p_grace = self.grace_over("pool_pump", p_granted or not dev.pump_ours, now)
         h_grace = self.grace_over("pool_heat_pump", h_granted or not dev.hp_ours, now)
         acts = pool.actions(enabled, dev, preq["want"], p_granted, p_grace, want, h_granted, h_grace, sp)
+        self.requests = [("pool_pump", pd, preq), ("pool_heat_pump", hd, hreq)]
+        self.planned = []
+        for device, script, urgent in acts:
+            if urgent:
+                data = {"reason": "SAFETY: pool pump not running"}
+            elif script == "pool_pump_stop":
+                data = {"reason": preq["reason"] if not preq["want"]
+                        else "grant " + str((pd.get("grant") or {}).get("state", "missing"))}
+            elif script == "pool_pump_start":
+                data = {"reason": f"{preq.get('policy')}: {preq['reason']}"}
+            elif script == "pool_heat_stop":
+                data = {"reason": why if not want else "grant " + str((hd.get("grant") or {}).get("state", "missing"))}
+            else:  # pool_heat_start: a start, or the re-set at the heating <-> banking hand-over
+                data = {"target": sp, "reason": ("re-set: " if dev.hp_on else "") + why}
+            self.planned.append((device, script, data, urgent))
         ann = pool.announcement(self.local(now), min_h, circ_sources, heat_sources, heating_allowed, enabled)
         self.state = "heating" if (pump_on and hp_on) else ("circulating" if pump_on else "off")
         self.attributes = {
@@ -301,6 +366,10 @@ class PoolController(_Controller):
 # ------------------------------------------------------------------------------------------------------------------ solar
 BASE_SENSORS = ["sensor.house_load", "sensor.ac_total_power", "sensor.pool_pump_power", "sensor.pool_heat_pump_mains_power"]
 PV_DC = "sensor.inverters_input_power"
+CUTOFF = "number.batteries_grid_charge_cutoff_soc"
+CHARGE_POWER = "number.batteries_grid_charge_maximum_power"
+CORRECTION = "input_number.solar_forecast_correction"
+SET_S = 840  # the battery settings change at most every 14 min
 
 
 class SolarController(_Controller):
@@ -315,6 +384,8 @@ class SolarController(_Controller):
         self.profiles_at = 0.0
         self.correction: dict | None = None
         self.last_own: float | None = None
+        self.last_set = 0.0
+        self.last_power_set = 0.0
 
     def pyscript_fresh(self, now: float) -> bool:
         s = self.hass.states.get(self.pyscript_entity)
@@ -375,9 +446,39 @@ class SolarController(_Controller):
                                          p.capacity_kwh, p.round_trip ** 0.5, e.num("input_number.solar_max_charge_power", 1000)
                                          or 1000)
         self.state = None if target is None else round(target)
-        self.attributes = dict(info, charge_power_planned_w=power, cutoff_now=e.num("number.batteries_grid_charge_cutoff_soc"),
-                               charge_power_now_w=e.num("number.batteries_grid_charge_maximum_power"), updated=iso(now),
+        self.attributes = dict(info, charge_power_planned_w=power, cutoff_now=e.num(CUTOFF),
+                               charge_power_now_w=e.num(CHARGE_POWER), updated=iso(now),
                                forecast_correction_shadow=self.correction)
+
+    def act(self, now: float) -> None:
+        """Live: the grid-charge cutoff (when off by >= 1 %) and charge power (>= 50 W), each at most every 14 min."""
+        a, e = self.attributes, self.engine
+        acting = e.acting(self.name)
+        target, power = self.state, a.get("charge_power_planned_w")
+        cut, pw = e.num(CUTOFF), e.num(CHARGE_POWER)
+        commanded = power_cmd = None
+        if acting and target is not None and cut is not None and abs(cut - target) >= 1 and now - self.last_set >= SET_S:
+            self.last_set = now
+            e.call("number", "set_value", {"entity_id": CUTOFF, "value": target})
+            commanded = target
+            _LOGGER.info("Solar: grid charge cutoff %s -> %s %% (%s)", cut, target, a.get("battery_day"))
+        if acting and power is not None and pw is not None and abs(pw - power) >= 50 and now - self.last_power_set >= SET_S:
+            self.last_power_set = now
+            e.call("number", "set_value", {"entity_id": CHARGE_POWER, "value": power})
+            power_cmd = power
+            _LOGGER.info("Solar: grid charge power %s -> %s W", pw, power)
+        if a:
+            a.update(act=acting, commanded=commanded, charge_power_commanded=power_cmd)
+
+    def apply_correction(self) -> None:
+        """Live, at 23:49:30: set the day's forecast correction (pyscript did this at 23:50)."""
+        new = (self.correction or {}).get("would_set")
+        if new is None:
+            _LOGGER.info("Solar: forecast correction not updated (%s)", self.correction)
+            return
+        self.engine.call("input_number", "set_value", {"entity_id": CORRECTION, "value": new})
+        _LOGGER.info("Solar: forecast correction %s -> %s (actual %s kWh)", self.correction["old"], new,
+                     self.correction["actual_kwh"])
 
     def compare(self, now: float, theirs: State) -> None:
         a, t = self.attributes, theirs.attributes
