@@ -22,6 +22,7 @@ class _SettingEntity(Entity):
 
     def __init__(self, store: SettingsStore, entry_id: str, setting: Setting, device_name: str | None) -> None:
         self.store, self.setting = store, setting
+        self.device_key = setting.scope or None
         self._attr_unique_id = f"{entry_id}_setting_{setting.key}"
         self._attr_name = setting.name if device_name is None else setting.name.removeprefix(f"{device_name}: ")
         self._attr_icon = setting.icon

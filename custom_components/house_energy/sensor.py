@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from . import HouseEnergyConfigEntry
 from .engine import Engine
-from .entities import EngineEntity, load_device, main_device
+from .entities import EngineEntity, add_entities, load_device, main_device
 from .logic.devices import describe
 
 
@@ -129,7 +129,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
                               f"Meter {name}: net energy ({'last' if last else 'this'} interval)", dev, v, a, unit=W,
                               device_class=SensorDeviceClass.ENERGY))
     ents += [LoadStateSensor(e, eid, d.key, d.name) for d in e.devices.values() if d.role == "load"]
-    async_add_entities(ents)
+    add_entities(entry, async_add_entities, ents)
 
 
 class LoadStateSensor(SensorEntity):
@@ -143,6 +143,7 @@ class LoadStateSensor(SensorEntity):
 
     def __init__(self, engine: Engine, entry_id: str, key: str, name: str) -> None:
         self.engine, self.key = engine, key
+        self.device_key = key
         self._attr_unique_id = f"{entry_id}_load_state_{key}"
         self._attr_device_info = load_device(entry_id, key, name)
 
