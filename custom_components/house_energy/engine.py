@@ -24,6 +24,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 
 from . import const as c
+from .actions import ACTIONS, Actions
 from .controllers import ComfortController, NowcastController, PoolController, SolarController
 from .db import Database
 from .emdata import EmDataIngest
@@ -61,6 +62,8 @@ class Engine:
         self._grants_written: dict[str, tuple | None] = {}
         self.settings = SettingsStore(hass)
         self.registry = LoadRegistry(hass, bool(options.get(c.OPT_REGISTRY)))
+        self.own_actions = bool(options.get(c.OPT_ACTIONS))  # device sequences here, not the YAML scripts
+        self.actions = Actions(self)
         self.devices: dict[str, Device] = {}
         self.device_errors: list[tuple[str, str]] = []
         self.seeding = False
@@ -370,6 +373,9 @@ class Engine:
 
     def call(self, domain: str, service: str, data: dict) -> None:
         """Fire and forget (the device scripts take up to a minute; their outcome shows in the load's record)."""
+        if domain == "script" and service in ACTIONS and self.own_actions:
+            self.actions.run(service, data)
+            return
         self.hass.async_create_task(self.hass.services.async_call(domain, service, data, blocking=False))
 
     def acting(self, controller: str) -> bool:

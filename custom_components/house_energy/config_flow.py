@@ -95,6 +95,7 @@ class HouseEnergyOptionsFlow(OptionsFlow):
                 EntitySelector(EntitySelectorConfig(domain="weather")),
             vol.Required(c.OPT_LIVE, default=current.get(c.OPT_LIVE, False)): bool,
             vol.Required(c.OPT_REGISTRY, default=current.get(c.OPT_REGISTRY, False)): bool,
+            vol.Required(c.OPT_ACTIONS, default=current.get(c.OPT_ACTIONS, False)): bool,
         })
         return self.async_show_form(step_id="house", data_schema=schema)
 

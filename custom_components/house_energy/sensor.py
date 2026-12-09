@@ -207,7 +207,9 @@ class LoadRegistrySensor(_Base):
     def extra_state_attributes(self) -> dict[str, Any]:
         r = self.engine.registry
         return {"owned": sorted(r.owned), "foreign": r.foreign, "writes": r.applied, "checks": r.checks,
-                "mismatches": r.mismatches, "last_mismatch": r.last_mismatch}
+                "mismatches": r.mismatches, "last_mismatch": r.last_mismatch,
+                "actions": "integration" if self.engine.own_actions else "YAML scripts",
+                "recent_actions": list(self.engine.actions.recent)}
 
 
 class LoadStateSensor(SensorEntity):
