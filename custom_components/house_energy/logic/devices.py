@@ -17,7 +17,7 @@ that depends on the device (followers and devices that require it, recursively) 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -203,3 +203,36 @@ def extra_power_w(devices: Mapping[str, Device], device_id: str, on: Iterable[st
     """What starting this device adds: its own power plus that of requirements and followers not running yet."""
     running = set(on)
     return sum(devices[i].power_w for i in start_order(devices, device_id) if i not in running)
+
+
+def describe(devices: Mapping[str, Device], errors: Sequence[tuple[str, str]] = ()) -> dict[str, dict[str, Any]]:
+    """The dependency graph by device name, for people: what each device needs, what needs it, and the order in which it
+    is started and stopped (left out while the set has errors)."""
+    name = {i: d.name for i, d in devices.items()}
+
+    def names(ids: Iterable[str]) -> list[str]:
+        return [name.get(i, f"(unknown {i})") for i in ids]
+
+    ok = not errors
+    out: dict[str, dict[str, Any]] = {}
+    for i, d in sorted(devices.items(), key=lambda x: x[1].name):
+        entry: dict[str, Any] = {"role": d.role, "entity": d.entity}
+        if d.role == "load":
+            entry["controller"] = d.controller
+        if d.role == "mains":
+            entry["policy"] = d.mains_policy
+        if d.requires:
+            entry["requires"] = names(d.requires)
+        if d.follows:
+            entry["follows"] = name.get(d.follows, f"(unknown {d.follows})")
+        needed_by = sorted(x.name for x in devices.values() if i in x.requires)
+        if needed_by:
+            entry["required_by"] = needed_by
+        fs = followers(devices, i)
+        if fs:
+            entry["followers"] = names(fs)
+        if ok and (d.requires or fs or needed_by):
+            entry["start_order"] = names(start_order(devices, i))
+            entry["stop_order"] = names(stop_order(devices, i))
+        out[d.name] = entry
+    return out

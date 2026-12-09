@@ -13,7 +13,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import SIGNAL_SETTINGS
+from .const import OPT_DSN, SIGNAL_SETTINGS
 from .engine import Engine
 from .seed import async_seed, devices_of
 
@@ -23,7 +23,7 @@ type HouseEnergyConfigEntry = ConfigEntry[Engine]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
-    engine = Engine(hass, dict(entry.options))
+    engine = Engine(hass, dict(entry.options), entry.data.get(OPT_DSN))
     await engine.settings.async_load()
     engine.set_devices(devices_of(entry))
     entry.runtime_data = engine
@@ -55,10 +55,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     return True
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """1.1 -> 1.2: move the database connection string out of the options (read back by tools) into the entry data."""
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        options = dict(entry.options)
+        dsn = options.pop(OPT_DSN, None)
+        data = {**entry.data, **({OPT_DSN: dsn} if dsn else {})}
+        hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=2)
+    return True
+
+
 async def _entry_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> None:
     """Options changed: reload. Only the devices (sub-entries) or data changed: take the new devices, no reload."""
     engine = entry.runtime_data
-    if dict(entry.options) != engine.options:
+    if dict(entry.options) != engine.options or entry.data.get(OPT_DSN) != engine.dsn:
         await hass.config_entries.async_reload(entry.entry_id)
     elif not engine.seeding:
         engine.set_devices(devices_of(entry))

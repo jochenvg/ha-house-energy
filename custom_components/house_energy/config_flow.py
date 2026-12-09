@@ -1,6 +1,7 @@
 """Config flow: one entry, an options menu (house inputs, grid meter EMData) and one sub-entry per device.
 
-The database DSN holds a password: it is a password field, never shown back, and an empty answer keeps the stored one.
+The database connection string holds a password: it lives in the entry data (not the options, which tools and the UI read
+back), is set through Reconfigure as a password field and is never shown back.
 
 Devices (sub-entries of type "device"): a managed load, a follower or a mains switch, with its requirements on other
 devices (logic.devices). Every save checks the whole set: no dependency loops, a follower has exactly one leader, a
@@ -45,11 +46,25 @@ from .seed import SUBENTRY_TYPE, devices_of
 
 class HouseEnergyConfigFlow(ConfigFlow, domain=c.DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2  # 1.2: the database connection string moved from the options to the entry data
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="House energy", data={})
         return self.async_show_form(step_id="user")
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The database connection string: a secret, kept in the entry data (like an integration's password), never
+        shown back. An empty answer keeps the stored one."""
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            dsn = (user_input.get(c.OPT_DSN) or "").strip()
+            if not dsn:
+                return self.async_abort(reason="reconfigure_unchanged")
+            return self.async_update_and_abort(entry, data_updates={c.OPT_DSN: dsn})  # the update listener reloads
+        schema = vol.Schema({vol.Optional(c.OPT_DSN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))})
+        return self.async_show_form(step_id="reconfigure", data_schema=schema,
+                                    description_placeholders={"dsn_set": "yes" if entry.data.get(c.OPT_DSN) else "no"})
 
     @staticmethod
     @callback
@@ -84,12 +99,11 @@ class HouseEnergyOptionsFlow(OptionsFlow):
     async def async_step_meter(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         current = dict(self.config_entry.options)
         errors: dict[str, str] = {}
+        has_dsn = bool(self.config_entry.data.get(c.OPT_DSN))
         if user_input is not None:
             data = {**current, **user_input}
-            dsn = (user_input.get(c.OPT_DSN) or "").strip()
-            data[c.OPT_DSN] = dsn or current.get(c.OPT_DSN, "")
-            if data.get(c.OPT_LOGGING) and not data[c.OPT_DSN]:
-                errors[c.OPT_DSN] = "dsn_required"
+            if data.get(c.OPT_LOGGING) and not has_dsn:
+                errors[c.OPT_LOGGING] = "dsn_required"
             else:
                 return self.async_create_entry(data=data)
         schema = vol.Schema({
@@ -97,10 +111,9 @@ class HouseEnergyOptionsFlow(OptionsFlow):
             vol.Required(c.OPT_HOST, default=current.get(c.OPT_HOST, c.DEFAULT_HOST)): str,
             vol.Required(c.OPT_DEVICE_ID, default=current.get(c.OPT_DEVICE_ID, c.DEFAULT_DEVICE_ID)): str,
             vol.Required(c.OPT_LOGGING, default=current.get(c.OPT_LOGGING, False)): bool,
-            vol.Optional(c.OPT_DSN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
         })
         return self.async_show_form(step_id="meter", data_schema=schema, errors=errors,
-                                    description_placeholders={"dsn_set": "yes" if current.get(c.OPT_DSN) else "no"})
+                                    description_placeholders={"dsn_set": "yes" if has_dsn else "no"})
 
 
 # ------------------------------------------------------------------------------------------------------------------ devices

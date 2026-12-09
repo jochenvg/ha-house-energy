@@ -1,4 +1,4 @@
-from logic.devices import Device, blocked, cycle, dependents, extra_power_w, requirements, start_order, stop_order, validate
+from logic.devices import Device, blocked, cycle, dependents, describe, extra_power_w, requirements, start_order, stop_order, validate
 
 
 def pool() -> dict[str, Device]:
@@ -66,3 +66,16 @@ def test_from_data_normalises():
     d = Device.from_data("abc", {"key": "pump", "name": "Pump", "role": "load", "entity": "switch.p", "priority": 7.0,
                                  "requires": ["m"], "power_sensor": "", "presets": None, "unknown": 1})
     assert d.priority == 7 and d.requires == ("m",) and d.power_sensor is None and d.presets == {}
+
+
+def test_describe_names_the_graph():
+    ds = pool()
+    g = describe(ds)
+    assert g["Heat pump"]["requires"] == ["Pump", "HP mains"]
+    assert g["Pump"]["required_by"] == ["Heat pump"] and g["Pump"]["followers"] == ["pH/ORP"]
+    assert g["pH/ORP"]["follows"] == "Pump"
+    assert g["Heat pump"]["start_order"] == ["Pump mains", "Pump", "HP mains", "Heat pump"]
+    assert g["Pump mains"]["policy"] == "keep_on" and g["Pump mains"]["required_by"] == ["Pump"]
+    # with errors the orders are left out
+    g = describe(ds, [("hp", "cycle")])
+    assert "start_order" not in g["Heat pump"]

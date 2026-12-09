@@ -51,6 +51,12 @@ async def test_seeded_devices_and_order(hass: HomeAssistant, caplog) -> None:
     pump = subs["pool_pump"].subentry_id
     order = [name[i] for i in stop_order(engine.devices, pump)]
     assert set(order[:2]) == {"Pool heat pump", "Pool pH/ORP"} and order[2:] == ["Pool pump"]
+    # the dependency graph by name, for people
+    st = hass.states.get("sensor.house_energy_devices")
+    assert st.state == str(len(HOUSE)) and st.attributes["consistent"] is True
+    dep = st.attributes["dependencies"]
+    assert dep["Pool heat pump"]["requires"] == ["Pool pump", "Pool heat pump mains"]
+    assert dep["Pool pump"]["followers"] == ["Pool pH/ORP"] and dep["Bedroom 4 AC mains"]["required_by"] == ["Bedroom 4 AC"]
     # a restart does not seed again
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

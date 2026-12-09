@@ -45,9 +45,10 @@ def _num(state: State | None, default: float | None = None) -> float | None:
 
 
 class Engine:
-    def __init__(self, hass: HomeAssistant, options: dict | None = None) -> None:
+    def __init__(self, hass: HomeAssistant, options: dict | None = None, dsn: str | None = None) -> None:
         self.hass = hass
         options = options or {}
+        self.dsn = dsn  # the database connection string (entry data: a secret)
         self.options = dict(options)  # the entry options this engine was built with: a change reloads the entry
         self.occupancy = options.get(c.OPT_OCCUPANCY) or c.DEFAULT_OCCUPANCY
         self.outdoor = options.get(c.OPT_OUTDOOR) or c.DEFAULT_OUTDOOR
@@ -58,7 +59,7 @@ class Engine:
         self.seeding = False
         self.emdata: EmDataIngest | None = None
         if options.get(c.OPT_EMDATA):
-            dsn = (options.get(c.OPT_DSN) or "").strip()
+            dsn = (self.dsn or "").strip()
             db = Database(dsn) if options.get(c.OPT_LOGGING) and dsn else None
             self.emdata = EmDataIngest(hass, options.get(c.OPT_HOST) or c.DEFAULT_HOST,
                                        options.get(c.OPT_DEVICE_ID) or c.DEFAULT_DEVICE_ID, IntervalAccounting(), db,
@@ -141,6 +142,7 @@ class Engine:
                                   translation_key="devices_invalid", translation_placeholders={"errors": text})
         else:
             ir.async_delete_issue(self.hass, c.DOMAIN, "devices_invalid")
+        async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
 
     # ---- lifecycle
     @callback

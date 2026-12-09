@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HouseEnergyConfigEntry
 from .const import EMDATA_LIVE_POWER, SIGNAL_UPDATE, device_info
 from .engine import Engine
+from .logic.devices import describe
 from .logic.emdata import CHANNELS
 
 PRICE_UNIT = "EUR/kWh"
@@ -30,6 +31,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
         SupplyStackSensor(engine, entry.entry_id, device),
         AllocatorSensor(engine, entry.entry_id, device),
         ShadowAgreementSensor(engine, entry.entry_id, device),
+        DevicesSensor(engine, entry.entry_id, device),
         ControllerSensor(engine, entry.entry_id, device, engine.comfort, "comfort_controller", "Comfort controller"),
         ControllerSensor(engine, entry.entry_id, device, engine.pool, "pool_controller", "Pool controller"),
         ControllerSensor(engine, entry.entry_id, device, engine.solar, "solar_controller", "Solar controller", unit="%"),
@@ -157,6 +159,31 @@ class ShadowAgreementSensor(_Base):
                 "recent_differences": sh.recent_differences, "balance_difference_wh": sh.balance,
                 "controllers": {x.name: {"status": x.shadow.status, "checks": x.shadow.checks, "agreeing": x.shadow.agreeing}
                                 for x in ctrls}}
+
+
+class DevicesSensor(_Base):
+    """The managed devices: their number, and the dependency graph by name (what needs what, start and stop order)."""
+
+    key = "devices"
+    _attr_name = "Devices"
+    _attr_icon = "mdi:graph-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, engine: Engine, entry_id: str, device: DeviceInfo) -> None:
+        super().__init__(engine, entry_id, device)
+        self.entity_id = "sensor.house_energy_devices"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.engine.devices)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        e = self.engine
+        name = {i: d.name for i, d in e.devices.items()}
+        return {"consistent": not e.device_errors,
+                "errors": [f"{name.get(i, i)}: {err}" for i, err in e.device_errors],
+                "dependencies": describe(e.devices, e.device_errors)}
 
 
 class ControllerSensor(_Base):
