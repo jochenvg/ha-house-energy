@@ -143,3 +143,72 @@ async def test_the_nowcast_follows_the_pv_power(hass):
     for i in range(3):
         e.nowcast.step(e.now() + i)
     assert e.nowcast.state is not None and "clearness" in e.nowcast.attributes
+
+
+async def test_minimum_run_and_off_times_default_to_15_minutes_and_are_settings(hass):
+    _, e, _ = await setup_house(hass)
+    for k in ("room1", "room2", "pump", "hp"):
+        assert e.settings.num(f"{k}.min_run_min") == 15 and e.settings.num(f"{k}.min_off_min") == 15
+    assert "pump_mains.min_run_min" not in e.settings.defs  # only loads
+
+
+async def test_a_denied_load_keeps_running_until_its_minimum_run_time_has_passed(hass):
+    _, e, _ = await setup_house(hass, act=True, settings={"house_occupied": True},
+                                states={"sensor.t_room1_temp": "22", "climate.t_room1": ("heat", {
+                                    "hvac_modes": ["off", "heat"], "min_temp": 16, "max_temp": 30, "temperature": 21})})
+    now = e.now()
+    started = dt_util.utcnow() - timedelta(minutes=5)
+    e.loads.patch("room1", "start", by="comfort", on_at=started.isoformat(), settings={"temperature": 21})
+    e.comfort.ungranted_since["room1"] = now - 600  # no grant for long: it would stop
+    e.comfort.step(now)
+    assert e.comfort.planned == []
+    assert e.comfort.attributes["rooms"]["room1"]["action"] == "stop waits: minimum run time, 10 min left"
+    e.loads.patch("room1", "start", on_at=(dt_util.utcnow() - timedelta(minutes=16)).isoformat())
+    e.comfort.step(now)
+    assert e.comfort.planned[0][:2] == ("room1", "stop")  # past the minimum: it stops
+    e.settings.set("room1.min_run_min", 0)  # adaptable: 0 switches it off
+    e.loads.patch("room1", "start", on_at=dt_util.utcnow().isoformat())
+    e.comfort.step(e.now() + 1)
+    assert e.comfort.planned[0][:2] == ("room1", "stop")
+
+
+async def test_a_load_that_just_stopped_waits_its_minimum_off_time_before_it_starts(hass):
+    _, e, calls = await setup_house(hass, act=True, settings={"house_occupied": True},
+                                    states={"sensor.t_room1_temp": "19", "sensor.t_room2_temp": "21"})
+    feed_supply(e)
+    e.loads.patch("room1", "start", off_at=(dt_util.utcnow() - timedelta(minutes=4)).isoformat())
+    e.comfort.step(e.now())
+    e.comfort.act(e.now())
+    e._allocator_tick()
+    e.comfort.step(e.now())
+    assert e.comfort.planned == [] and e.comfort.attributes["rooms"]["room1"]["action"] \
+        == "start waits: minimum off time, 11 min left"
+    e.loads.patch("room1", "start", off_at=(dt_util.utcnow() - timedelta(minutes=16)).isoformat())
+    e.comfort.step(e.now())
+    assert e.comfort.planned[0][:2] == ("room1", "start")
+
+
+async def test_a_safety_stop_never_waits(hass, recorder):
+    _, e, _ = await setup_house(hass, act=True, settings={"hp.allowed": True}, states=HP_OK)
+    hass.states.async_set("climate.t_hp", "heat", HP_OK["climate.t_hp"][1])
+    hass.states.async_set("switch.t_hp_mains", "on")
+    e.loads.patch("hp", "start", by="schedule", on_at=dt_util.utcnow().isoformat())  # started just now
+    e.schedule.step(e.now())
+    assert e.schedule.planned and e.schedule.planned[0][1] == "stop" and e.schedule.planned[0][3] is True
+
+
+async def test_banking_may_use_the_battery_when_the_setting_is_on(hass, recorder):
+    _, e, _ = await setup_house(hass, settings={"comfort_banking": True, "comfort_banking_min_battery_soc": 50,
+                                                "hp.banking": True, "hp.banking_min_battery_soc": 50},
+                                states={**HP_OK, "sensor.t_room1_temp": "20", "sensor.t_soc": "90"})
+    e.house.activity = {"last_activity": (dt_util.now() - timedelta(days=3)).isoformat()}  # vacant
+    e.comfort.step(e.now())
+    assert dict(e.comfort.requests)["room1"]["policy"] == "banking" and dict(e.comfort.requests)["room1"]["sources"] == ["pv"]
+    e.schedule.step(e.now())
+    assert dict(e.schedule.requests)["hp"]["policy"] == "banking" and dict(e.schedule.requests)["hp"]["sources"] == ["pv"]
+    e.settings.set("comfort_banking_use_battery", True)
+    e.settings.set("hp.banking_use_battery", True)
+    e.comfort.step(e.now())
+    e.schedule.step(e.now())
+    assert dict(e.comfort.requests)["room1"]["sources"] == ["pv", "battery"]
+    assert dict(e.schedule.requests)["hp"]["sources"] == ["pv", "battery"]

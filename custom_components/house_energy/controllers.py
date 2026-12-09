@@ -47,6 +47,42 @@ class Controller:
         self.last_cmd: dict[str, float] = {}
         self.requests: list[tuple[str, dict]] = []  # (device key, request) written when changed
         self.planned: list[tuple[str, str, dict, bool]] = []  # (device key, start | stop, data, urgent)
+        self.held: dict[str, str] = {}  # device key -> why a planned command waits (minimum run / off time)
+
+    def hold_reason(self, key: str, action: str, urgent: bool, now: float) -> str | None:
+        """Why a planned command waits: a load started or stopped by a controller keeps its minimum run time and its
+        minimum off time (compressors). Safety stops (urgent) never wait."""
+        if urgent:
+            return None
+        s = self.e.settings
+        st = self.e.loads.get(key).start
+        if action == "stop" and f"{key}.min_run_min" in s.defs:
+            at = dt_util.parse_datetime(st.on_at or "")
+            left = (at.timestamp() + s.num(f"{key}.min_run_min") * 60 - now) if at else 0
+            if left > 0:
+                return f"minimum run time, {left / 60:.0f} min left"
+        elif action == "start" and f"{key}.min_off_min" in s.defs:
+            at = dt_util.parse_datetime(st.off_at or "")
+            left = (at.timestamp() + s.num(f"{key}.min_off_min") * 60 - now) if at else 0
+            if left > 0:
+                return f"minimum off time, {left / 60:.0f} min left"
+        return None
+
+    def apply_holds(self, now: float) -> None:
+        """Drop the planned commands that must wait, and say so where the decision is shown."""
+        keep, held = [], {}
+        for item in self.planned:
+            why = self.hold_reason(item[0], item[1], item[3], now)
+            if why:
+                held[item[0]] = f"{item[1]} waits: {why}"
+            else:
+                keep.append(item)
+        self.planned, self.held = keep, held
+        for key, msg in held.items():
+            for group in ("rooms", "devices"):
+                ent = (self.attributes.get(group) or {}).get(key)
+                if ent is not None:
+                    ent["action"] = msg
 
     def act(self, now: float) -> None:
         """Write the requests; carry out the planned commands (not repeated within command_retry_s unless urgent)."""
@@ -60,7 +96,7 @@ class Controller:
                 self.e.executor.submit(action, key, **data)
                 _LOGGER.info("%s %s: %s %s", self.name.capitalize(), key, action, data)
                 done.append(f"{action} {key}")
-        self.attributes.update(act=acting, commanded=done)
+        self.attributes.update(act=acting, commanded=done, held=self.held)
 
     def grace_over(self, key: str, ok: bool, now: float) -> bool:
         if ok:
@@ -159,7 +195,8 @@ class ComfortController(Controller):
                                s.num("comfort_banking_min_battery_soc"), pol.hyst)
                 if b is not None:
                     mode, target, why = "heat", b[0], b[1]
-                    req_policy, req_sources = "banking", ["pv"]  # solar only, never battery or grid
+                    # solar only, or the battery above the banking minimum too; never grid
+                    req_policy, req_sources = "banking", (["pv", "battery"] if s.on("comfort_banking_use_battery") else ["pv"])
             if manual:
                 mode, why = None, "manual run: left alone"
             if not enabled:
@@ -205,6 +242,7 @@ class ComfortController(Controller):
         self.attributes = {"policy": pol.name, "occupied": occupied, "enabled": enabled, "rooms": rooms,
                            "updated": iso(now), **ann, "projected_at_day_start": projected, "cooling_k": self.k,
                            "outdoor_forecast_min": min(fc_min) if fc_min else None}
+        self.apply_holds(now)
 
     def act(self, now: float) -> None:
         """At most ONE start (off -> on) per cycle: parallel starts would each pass the start budget before the others
@@ -287,7 +325,10 @@ class ScheduleController(Controller):
                 soc, float(p.hysteresis_c))
             if not enabled:
                 want, policy, sp, why = False, None, None, "scheduled control is off"
-            srcs = ["pv"] if policy == "banking" else s.sources(f"{d.key}.sources")
+            if policy == "banking":
+                srcs = ["pv", "battery"] if s.on(f"{d.key}.banking_use_battery") else ["pv"]
+            else:
+                srcs = s.sources(f"{d.key}.sources")
             ceiling = 1.0 if policy == "banking" else s.num(f"{d.key}.price_ceiling")
             granted = granted_now(ls.grant, now)
             grace = self.grace_over(d.key, granted or not ours, now)
@@ -376,6 +417,7 @@ class ScheduleController(Controller):
         self.state = sum(1 for v in devs.values() if v.get("on"))
         self.attributes = {"enabled": enabled, "devices": devs, "battery_soc": soc, "updated": iso(now),
                            "actions": [f"{p[1]} {p[0]}" for p in self.planned], **ann}
+        self.apply_holds(now)
 
 
 # ---------------------------------------------------------------------------------------------------------------- nowcast

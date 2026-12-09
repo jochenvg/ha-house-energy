@@ -79,12 +79,15 @@ Device keys are slugs of the name, stable, and are what `requires` / `follows` h
 
 Global: `act`, `comfort_enabled`, `schedule_enabled`, `solar_enabled`, `house_occupied`, the comfort policies (occupied /
 vacant: heating, cooling, targets, price ceiling, sources; banking), the battery planner (confidence, forecast correction,
-minimum / maximum target, maximum charge power), the prices (`price_surplus`, `price_offpeak`, `price_peak`) and the battery
+minimum / maximum target, maximum charge power), `comfort_banking_use_battery` (banking may also use the battery above the
+banking minimum; the thermal devices have the same switch), the prices (`price_surplus`, `price_offpeak`, `price_peak`) and the battery
 round-trip efficiency.
 
-Per device (by kind): every load has a `priority`; `climate`: `setpoint_offset`; `timed`: `minimum_run_h`, `extra_on_solar`,
+Per device (by kind): every load has a `priority`, a `min_run_min` and a `min_off_min` (both default 15: a load a
+controller started is not stopped before it ran that long, and one it stopped is not started again before it was off that
+long; safety stops and overload ignore them; 0 switches them off); `climate`: `setpoint_offset`; `timed`: `minimum_run_h`, `extra_on_solar`,
 `sources`, `price_ceiling`; `thermal`: `allowed`, `target`, `banking`, `banking_target`, `banking_min_battery_soc`,
-`sources`, `price_ceiling`. Switching a thermal device's `allowed` off stops it (verified) and cuts the mains its policy no
+`banking_use_battery`, `sources`, `price_ceiling`. Switching a thermal device's `allowed` off stops it (verified) and cuts the mains its policy no
 longer wants.
 
 The PV model uses the Home Assistant home location (latitude / longitude) with the tilt, azimuth, array factor and DC limit

@@ -79,6 +79,8 @@ GLOBAL: tuple[Setting, ...] = (
     _num("comfort_vacant_price_ceiling", "Comfort vacant: price ceiling", 0.1, 0, 10, 0.0001, PRICE),
     _num("comfort_banking_target", "Comfort solar banking: heat to", 22, 5, 35, 0.5, "°C"),
     _num("comfort_banking_min_battery_soc", "Comfort solar banking: minimum battery", 90, 0, 100, 1, "%"),
+    _sw("comfort_banking_use_battery", "Comfort solar banking: may use the battery above the minimum", False,
+        "mdi:battery-arrow-down"),
     # battery planner
     _num("solar_pv_confidence", "Planner: forecast confidence", 0.8, 0.3, 1, 0.05),
     _num("solar_forecast_correction", "Planner: forecast correction (learned)", 1.0, 0.5, 3, 0.001),
@@ -99,6 +101,8 @@ def device_settings(d: Device) -> list[Setting]:
     n = d.name
     if d.role == "load":
         s.append(_num("priority", f"{n}: priority", 5, 1, 10, 1, icon="mdi:sort-numeric-descending", scope=d.key))
+        s += [_num("min_run_min", f"{n}: minimum run time", 15, 0, 240, 1, "min", "mdi:timer-play", scope=d.key),
+              _num("min_off_min", f"{n}: minimum off time", 15, 0, 240, 1, "min", "mdi:timer-pause", scope=d.key)]
     if d.kind == "climate":
         s.append(_num("setpoint_offset", f"{n}: setpoint offset", 0.0, -5, 8, 0.5, "°C", scope=d.key))
     elif d.kind == "timed":
@@ -112,6 +116,8 @@ def device_settings(d: Device) -> list[Setting]:
               _sw("banking", f"{n}: solar banking", False, "mdi:piggy-bank", scope=d.key),
               _num("banking_target", f"{n}: solar banking heat to", 28, 5, 45, 0.5, "°C", scope=d.key),
               _num("banking_min_battery_soc", f"{n}: solar banking minimum battery", 90, 0, 100, 1, "%", scope=d.key),
+              _sw("banking_use_battery", f"{n}: solar banking may use the battery above the minimum", False,
+                  "mdi:battery-arrow-down", scope=d.key),
               _sel("sources", f"{n}: energy sources", "Solar only", scope=d.key),
               _num("price_ceiling", f"{n}: price ceiling", 0.12, 0, 10, 0.0001, PRICE, scope=d.key)]
     return s
