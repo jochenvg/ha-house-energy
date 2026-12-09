@@ -16,6 +16,23 @@ jobs:
       - run: pip install -r requirements_test.txt
       - run: ruff check .
       - run: pytest -q
+  translations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/gen_translations.py
+      - name: strings.json and translations/en.json are up to date
+        run: git diff --exit-code -- custom_components/house_energy/strings.json custom_components/house_energy/translations
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: manifest.json and pyproject.toml carry the same version
+        run: |
+          m=$(python3 -c "import json; print(json.load(open('custom_components/house_energy/manifest.json'))['version'])")
+          p=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "manifest $m, pyproject $p"
+          [ "$m" = "$p" ]
   hassfest:
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,4 @@
-"""TimescaleDB storage of the Shelly EMData minute records (pyscript: apps/shelly_ingest.py).
+"""TimescaleDB storage of the Shelly EMData minute records.
 
 Tables recorder_em1data / recorder_emdata (shelly, key, ts, <EMDATA_KEYS>) exist already; shelly_missing marks minutes the
 device confirmed it does not have, so the gap fill does not ask for them again.

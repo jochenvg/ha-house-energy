@@ -3,6 +3,8 @@ name = "house-energy"
 version = "1.0.0"
 description = "House energy: an energy manager for a house with solar, a battery and controllable loads (Home Assistant integration)"
 requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 

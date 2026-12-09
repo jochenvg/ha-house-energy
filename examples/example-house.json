@@ -24,7 +24,7 @@
     "battery_grid_charge_power": "number.batteries_grid_charge_maximum_power",
     "battery_forcible_state": "sensor.batteries_forcible_charge",
     "battery_stop_charge": "button.batteries_stop_forcible_charge",
-    "offpeak_schedule": "schedule.tariff_vazio",
+    "offpeak_schedule": "schedule.offpeak",
     "house_load_power": "sensor.house_load",
     "weather": "weather.home",
     "outdoor_temperature": "sensor.lounge_lounge_1_ac_outdoor_temperature"
@@ -67,7 +67,7 @@
     "occupancy_label": "occupancy_source",
     "occupied_hold_h": 24,
     "emdata_enabled": true,
-    "emdata_host": "192.168.2.7",
+    "emdata_host": "192.168.1.50",
     "emdata_device_id": "shellypro3em-0cb815fd71a4",
     "emdata_channels": "em1data:2=grid\nem1data:1=ac\nem1data:0=inverters",
     "emdata_live_power": "grid=sensor.grid_shelly_energy_meter_power\nac=sensor.air_conditioner_shelly_energy_meter_power",
