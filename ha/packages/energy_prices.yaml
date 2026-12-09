@@ -1,6 +1,6 @@
 # Energy prices (PLAN.md, "Architecture" / "Energy budget"). All prices EUR/kWh BEFORE VAT (the surplus invoice and the
-# consumption prices are compared on the same basis). Settings are input_number helpers WITHOUT `initial`, so an edit in
-# the UI survives restarts (the contract renewed on 2026-12-01: check the prices when the new conditions arrive).
+# consumption prices are compared on the same basis). The prices are settings of the house_energy integration (number
+# entities, stored by it; the contract renewed on 2026-12-01: check the prices when the new conditions arrive).
 #
 #   sensor.energy_price_grid_now             price of grid energy right now (vazio / fora vazio, from schedule.tariff_vazio)
 #   sensor.energy_price_grid_next_interval   price in the NEXT quarter-hour (tariff changes happen on :00 boundaries)
@@ -18,38 +18,9 @@
 #   the stored energy is re-synchronised to rated capacity x SOC when it drifts by more than 0.4 kWh;
 #   a gap of more than 20 minutes between updates (HA down) skips the cost update and only re-synchronises the counters.
 
-input_number:
-  price_surplus_eur_kwh:
-    name: "Price: surplus solar sold"
-    min: 0
-    max: 1
-    step: 0.0001
-    mode: box
-    unit_of_measurement: "EUR/kWh"
-    icon: mdi:solar-power
-  price_vazio_eur_kwh:
-    name: "Price: grid, vazio (off-peak)"
-    min: 0
-    max: 1
-    step: 0.0001
-    mode: box
-    unit_of_measurement: "EUR/kWh"
-    icon: mdi:weather-night
-  price_fora_vazio_eur_kwh:
-    name: "Price: grid, fora vazio (peak)"
-    min: 0
-    max: 1
-    step: 0.0001
-    mode: box
-    unit_of_measurement: "EUR/kWh"
-    icon: mdi:weather-sunny
-  battery_round_trip_efficiency:
-    name: "Battery round-trip efficiency"
-    min: 0.5
-    max: 1
-    step: 0.01
-    mode: box
-    icon: mdi:battery-sync
+# The price settings (surplus, vazio, fora vazio, battery round-trip efficiency) are number entities of the house_energy
+# integration since 2026-12-09 (number.house_energy_price_surplus, _price_vazio, _price_fora_vazio,
+# _battery_round_trip_efficiency); the input_number helpers they replaced are gone.
 
 template:
   - sensor:
@@ -57,8 +28,8 @@ template:
         unique_id: energy_price_grid_now
         unit_of_measurement: "EUR/kWh"
         state: >-
-          {% if is_state('schedule.tariff_vazio', 'on') %}{{ states('input_number.price_vazio_eur_kwh') | float(0) }}
-          {% else %}{{ states('input_number.price_fora_vazio_eur_kwh') | float(0) }}{% endif %}
+          {% if is_state('schedule.tariff_vazio', 'on') %}{{ states('number.house_energy_price_vazio') | float(0) }}
+          {% else %}{{ states('number.house_energy_price_fora_vazio') | float(0) }}{% endif %}
         attributes:
           period: "{{ 'vazio' if is_state('schedule.tariff_vazio', 'on') else 'fora_vazio' }}"
       - name: "Energy price grid next interval"
@@ -70,7 +41,7 @@ template:
           {% set ev = state_attr('schedule.tariff_vazio', 'next_event') %}
           {% set flips = ev is not none and as_datetime(ev) <= nxt %}
           {% set vazio = is_state('schedule.tariff_vazio', 'on') != flips %}
-          {{ states('input_number.price_vazio_eur_kwh') | float(0) if vazio else states('input_number.price_fora_vazio_eur_kwh') | float(0) }}
+          {{ states('number.house_energy_price_vazio') | float(0) if vazio else states('number.house_energy_price_fora_vazio') | float(0) }}
         attributes:
           interval_start: >-
             {% set t = now() %}{{ (t.replace(minute=(t.minute // 15) * 15, second=0, microsecond=0) + timedelta(minutes=15)).isoformat() }}
@@ -85,7 +56,7 @@ template:
         unit_of_measurement: "EUR/kWh"
         state: >-
           {% set avg = states('sensor.battery_stored_energy_cost') | float(none) %}
-          {% set rte = states('input_number.battery_round_trip_efficiency') | float(0.9) %}
+          {% set rte = states('number.house_energy_battery_round_trip_efficiency') | float(0.9) %}
           {{ (avg / (rte ** 0.5)) | round(4) if avg is not none else none }}
 
   # Stored result of the battery cost model: written ONLY by automation.battery_cost_update through the event
@@ -132,10 +103,10 @@ automation:
     variables:
       prev: >-
         {{ states['sensor.battery_stored_energy_cost'].attributes if states['sensor.battery_stored_energy_cost'] is not none else {} }}
-      rte: "{{ states('input_number.battery_round_trip_efficiency') | float(0.9) }}"
+      rte: "{{ states('number.house_energy_battery_round_trip_efficiency') | float(0.9) }}"
       eta: "{{ rte ** 0.5 }}"
-      p_surplus: "{{ states('input_number.price_surplus_eur_kwh') | float(0) }}"
-      p_seed: "{{ states('input_number.price_vazio_eur_kwh') | float(0.11) }}"
+      p_surplus: "{{ states('number.house_energy_price_surplus') | float(0) }}"
+      p_seed: "{{ states('number.house_energy_price_vazio') | float(0.11) }}"
       p_now: "{{ states('sensor.energy_price_grid_now') | float(0) }}"
       tc_now: "{{ states('sensor.batteries_total_charge') | float(none) }}"
       td_now: "{{ states('sensor.batteries_total_discharge') | float(none) }}"

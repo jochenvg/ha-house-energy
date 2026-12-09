@@ -14,67 +14,10 @@
 #   mains:  the heat pump's Shelly mains is on while heating is allowed (it also feeds the pool temperature sensor) and
 #           is cut after a verified stop when pool heating is off.
 #
-# Settings: input_boolean.pool_controller_enabled (main switch, in packages/energy_allocator.yaml),
-#   input_boolean.pool_controller_act (off = shadow), input_boolean.pool_heating (on = heating allowed; replaced the
-#   inverted 'circulation only (no heating)' switch on 2026-12-08),
-#   input_number.pool_pump_minimum_daily_run_time (existing, hours per circulation day 08:00-08:00),
-#   input_select.pool_circulation_sources, input_boolean.pool_pump_solar (existing:
-#   extra circulation on solar surplus once the minimum is met), input_number.pool_heat_target,
-#   input_select.pool_heat_sources, input_number.pool_price_ceiling (in packages/energy_allocator.yaml).
-
-input_boolean:
-  pool_controller_act:
-    name: "Pool: command the pump and heat pump (off = shadow)"
-    icon: mdi:pool
-  # On = the pool may be heated (normal heating to pool_heat_target); off = circulation only, heat pump mains cut.
-  # Solar banking (pool_banking) works either way.
-  pool_heating:
-    name: "Pool heating"
-    icon: mdi:heat-pump
-  # Pool solar banking (owner 2026-12-08): heat towards pool_banking_target from SOLAR ONLY while the battery is at or
-  # above pool_banking_min_battery_soc; separate switch; works even in circulation-only mode.
-  pool_banking:
-    name: "Pool: solar banking"
-    icon: mdi:solar-power-variant
-
-input_number:
-  pool_heat_target:
-    name: "Pool: heat to"
-    min: 15
-    max: 35
-    step: 0.5
-    mode: box
-    unit_of_measurement: "°C"
-    icon: mdi:pool-thermometer
-
-  pool_banking_target:
-    name: "Pool solar banking: heat to"
-    min: 15
-    max: 35
-    step: 0.5
-    mode: box
-    unit_of_measurement: "°C"
-    icon: mdi:solar-power-variant
-  pool_banking_min_battery_soc:
-    name: "Pool solar banking: minimum battery"
-    min: 50
-    max: 100
-    step: 1
-    mode: box
-    unit_of_measurement: "%"
-    icon: mdi:battery-high
-
-input_select:
-  # Circulation (the daily minimum) has its own sources since 2026-12-08 (owner: run the pump in the day on solar);
-  # a shortfall still becomes must-run before 08:00 (night tariff).
-  pool_circulation_sources:
-    name: "Pool circulation: energy sources"
-    options: ["Solar only", "Solar + battery", "Solar + battery + grid"]
-    icon: mdi:sync
-  pool_heat_sources:
-    name: "Pool heating: energy sources"
-    options: ["Solar only", "Solar + battery", "Solar + battery + grid"]
-    icon: mdi:transmission-tower
+# Settings: the house_energy integration's switch/number/select entities since 2026-12-09 (switch.house_energy_pool_enabled,
+#   _pool_act, _pool_heating, _pool_banking, _pool_pump_solar; number.house_energy_pool_minimum_daily_run_time,
+#   _pool_heat_target, _pool_banking_target, _pool_banking_min_battery_soc, _pool_price_ceiling;
+#   select.house_energy_pool_circulation_sources, _pool_heat_sources). The helpers they replaced are gone.
 
 script:
   pool_pump_start:
@@ -259,7 +202,7 @@ script:
             timeout: "00:10:00"
       - if:
           - condition: state
-            entity_id: input_boolean.pool_heating
+            entity_id: switch.house_energy_pool_heating
             state: "off"
         then:
           - action: switch.turn_off
@@ -332,5 +275,5 @@ script:
 
 
 # The automation "Pool heating switch" (pool_circulation_only_switch_pkg) runs in the house_energy integration since
-# 2026-12-09 (options own_settings + actions): a change of 'Pool heating' (its switch or input_boolean.pool_heating)
+# 2026-12-09 (options own_settings + actions): a change of 'Pool heating' (switch.house_energy_pool_heating)
 # OFF stops the heat pump (verified) and cuts its mains; ON restores the mains unless the heat pump is barred.
