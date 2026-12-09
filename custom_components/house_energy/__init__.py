@@ -9,9 +9,10 @@ dependencies); day-to-day settings are switch/number/select entities stored by t
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
-from homeassistant.core import CoreState, Event, HomeAssistant
+from homeassistant.const import Platform
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.start import async_at_started
 
 from .const import OPT_DSN, SIGNAL_SETTINGS
 from .engine import Engine
@@ -47,10 +48,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     if hass.state is CoreState.running:
         await _start()
     else:  # wait for the source integrations (Huawei, Shelly, pyscript) so the first decision is not made on missing inputs
-        async def _started(_event: Event) -> None:
+        async def _started(_hass: HomeAssistant) -> None:
             await _start()
 
-        entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _started))
+        entry.async_on_unload(async_at_started(hass, _started))  # its unsubscribe is safe after it fired
     entry.async_on_unload(engine.stop)
     return True
 
