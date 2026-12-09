@@ -163,3 +163,29 @@ async def test_adopt_hands_a_running_load_to_a_controller(hass):
     assert r["ok"] is True
     ls = e.loads.get("room1")
     assert ls.start.by == "comfort" and ls.start.settings == {"hvac_mode": "heat", "temperature": 22.0, "fan_mode": None}
+
+
+async def test_a_pump_behind_a_mains_cut_by_level_2_is_started_again_once_its_bar_expired(hass):
+    """The pool pump: mains `leave_off`, the entity unavailable while unpowered. The owner leaves the mains off; the next
+    start (by the scheduler, after the bar) switches the mains on and waits for the device to come back."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    _, e, calls = await setup_house(hass)  # default: the pump's mains is off and its entity unavailable
+    assert hass.states.get("switch.t_pump_mains").state == "off" and hass.states.get("switch.t_pump").state == "unavailable"
+    e.loads.set_bar("pump", "overload", Bar(since="x", until=(dt_util.now() + timedelta(hours=1)).isoformat(), reason="level 2"))
+    assert (await e.executor.start("pump", by="schedule", reason="minimum run"))["ok"] is False  # barred for the hour
+    assert calls == []
+    e.loads.set_bar("pump", "overload", Bar(since="x", until=(dt_util.now() - timedelta(minutes=1)).isoformat(), reason="r"))
+    e.overload.lift_bars()
+    task = asyncio.create_task(e.executor.start("pump", by="schedule", reason="minimum run"))
+    for _ in range(100):  # the device boots once it has power
+        await asyncio.sleep(0.05)
+        if hass.states.get("switch.t_pump_mains").state == "on":
+            hass.states.async_set("switch.t_pump", "off")
+            break
+    r = await task
+    assert r["ok"] is True and hass.states.get("switch.t_pump").state == "on"
+    seq = [(d, s, c["entity_id"]) for d, s, c in calls]
+    assert seq[0] == ("switch", "turn_on", "switch.t_pump_mains") and ("switch", "turn_on", "switch.t_pump") in seq
