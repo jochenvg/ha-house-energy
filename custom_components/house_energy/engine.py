@@ -34,6 +34,7 @@ from .logic.devices import Device, validate
 from .logic.emdata import IntervalAccounting
 from .logic.stack import StackInputs, build, consumption_w, tou_sign
 from .logic.tracker import PowerTracker
+from .registry import LoadRegistry
 from .settings import SettingsStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ class Engine:
         self.live = bool(options.get(c.OPT_LIVE))  # act; otherwise shadow next to pyscript
         self._grants_written: dict[str, tuple | None] = {}
         self.settings = SettingsStore(hass)
+        self.registry = LoadRegistry(hass, bool(options.get(c.OPT_REGISTRY)))
         self.devices: dict[str, Device] = {}
         self.device_errors: list[tuple[str, str]] = []
         self.seeding = False
@@ -102,7 +104,7 @@ class Engine:
         return {} if s is None else dict(s.attributes)
 
     def load_data(self, key: str) -> dict:
-        return dict(self.attrs(c.LOAD_STATE.format(key)).get("data") or {})
+        return self.registry.data(key)
 
     @staticmethod
     def now() -> float:
@@ -158,6 +160,7 @@ class Engine:
     def start(self, entry: ConfigEntry | None = None) -> None:
         if self.emdata is not None and entry is not None:
             self.emdata.start(entry)
+        self.registry.start()
         now = self.now()
         self.balance.advance(now)
         for key, eid in c.BALANCE_SOURCES.items():
@@ -179,6 +182,7 @@ class Engine:
 
     @callback
     def stop(self) -> None:
+        self.registry.stop()
         while self._unsub:
             self._unsub.pop()()
 

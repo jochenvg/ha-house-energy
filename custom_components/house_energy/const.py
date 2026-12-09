@@ -70,6 +70,7 @@ EMDATA_LIVE_POWER = {"grid": "sensor.grid_shelly_energy_meter_power", "ac": "sen
                      "inverters": None}
 
 # house inputs (options, "House" step)
+OPT_REGISTRY = "registry"  # the integration owns the load registry (sensor.load_state_*); off = mirrors the YAML
 OPT_LIVE = "live"  # the integration acts (writes requests and grants, runs the device scripts); off = shadow next to pyscript
 OPT_OCCUPANCY = "occupancy_sensor"  # any binary_sensor: its logic stays outside the integration
 OPT_OUTDOOR = "outdoor_temperature_sensor"

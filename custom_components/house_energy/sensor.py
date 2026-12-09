@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -11,12 +12,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import HouseEnergyConfigEntry
 from .const import EMDATA_LIVE_POWER, SIGNAL_UPDATE, device_info
 from .engine import Engine
 from .logic.devices import describe
 from .logic.emdata import CHANNELS
+from .registry import NAMES
 
 PRICE_UNIT = "EUR/kWh"
 
@@ -32,12 +35,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
         AllocatorSensor(engine, entry.entry_id, device),
         ShadowAgreementSensor(engine, entry.entry_id, device),
         DevicesSensor(engine, entry.entry_id, device),
+        LoadRegistrySensor(engine, entry.entry_id, device),
         ControllerSensor(engine, entry.entry_id, device, engine.comfort, "comfort_controller", "Comfort controller"),
         ControllerSensor(engine, entry.entry_id, device, engine.pool, "pool_controller", "Pool controller"),
         ControllerSensor(engine, entry.entry_id, device, engine.solar, "solar_controller", "Solar controller", unit="%"),
         ControllerSensor(engine, entry.entry_id, device, engine.nowcast, "pv_nowcast", "PV nowcast",
                          unit=UnitOfEnergy.WATT_HOUR),
     ]
+    entities += [LoadStateSensor(engine, device, key) for key in engine.registry.keys if key in engine.registry.owned]
     if engine.emdata is not None:
         entities.append(MeterConnectionSensor(engine, entry.entry_id, device))
         for component, name in CHANNELS.items():
@@ -184,6 +189,54 @@ class DevicesSensor(_Base):
         return {"consistent": not e.device_errors,
                 "errors": [f"{name.get(i, i)}: {err}" for i, err in e.device_errors],
                 "dependencies": describe(e.devices, e.device_errors)}
+
+
+class LoadRegistrySensor(_Base):
+    """The load registry: its mode (mirror / owner) and, mirrored, how its copy agrees with the YAML sensors."""
+
+    key = "load_registry"
+    _attr_name = "Load registry"
+    _attr_icon = "mdi:clipboard-list-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self) -> str:
+        return self.engine.registry.mode
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        r = self.engine.registry
+        return {"owned": sorted(r.owned), "foreign": r.foreign, "writes": r.applied, "checks": r.checks,
+                "mismatches": r.mismatches, "last_mismatch": r.last_mismatch}
+
+
+class LoadStateSensor(SensorEntity):
+    """A load's record (formerly the template sensor of packages/load_state.yaml, same entity id and attributes)."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = False
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:account-lock"
+
+    def __init__(self, engine: Engine, device: DeviceInfo, key: str) -> None:
+        self.engine = engine
+        self.load_key = key
+        self._attr_unique_id = f"load_state_{key}"
+        self._attr_name = f"Load state {NAMES.get(key, key)}"
+        self._attr_device_info = device
+        self.entity_id = f"sensor.load_state_{key}"
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self.engine.registry.listen(self.load_key, self.async_write_ha_state))
+
+    @property
+    def native_value(self) -> datetime | None:
+        return dt_util.parse_datetime(self.engine.registry.record(self.load_key).get("updated") or "")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        rec = self.engine.registry.record(self.load_key)
+        return {"key": self.load_key, "last_nonce": rec.get("last_nonce") or "", "data": rec.get("data") or {}}
 
 
 class ControllerSensor(_Base):

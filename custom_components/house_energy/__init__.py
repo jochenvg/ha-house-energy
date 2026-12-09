@@ -26,6 +26,7 @@ type HouseEnergyConfigEntry = ConfigEntry[Engine]
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
     engine = Engine(hass, dict(entry.options), entry.data.get(OPT_DSN))
     await engine.settings.async_load()
+    await engine.registry.async_load()
     engine.set_devices(devices_of(entry))
     entry.runtime_data = engine
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
@@ -80,6 +81,7 @@ async def _entry_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     await entry.runtime_data.settings.async_flush()
+    await entry.runtime_data.registry.async_flush()
     if ok and entry.runtime_data.emdata is not None:
         await entry.runtime_data.emdata.async_close()
     return ok
