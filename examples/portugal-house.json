@@ -218,7 +218,7 @@
         "sensor.pool_temperature"
       ],
       "stop_sensor": "sensor.pool_heat_pump_mains_power",
-      "stop_below_w": 1,
+      "stop_below_w": 15,
       "stop_timeout_s": 600,
       "start_timeout_s": 300,
       "shed_step": 1
