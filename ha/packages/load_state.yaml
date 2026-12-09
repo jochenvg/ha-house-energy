@@ -1,39 +1,10 @@
-# Load ownership state (see PLAN.md, "Load ownership state mechanism"). The records themselves are kept by the
-# house_energy integration since 2026-12-09 (sensor.load_state_<key>), and so is the relink on entity rename; this
-# package keeps the writer script and the links health check.
+# Load ownership state (see PLAN.md). The records, the relink on rename and the links health check
+# (binary_sensor.load_state_links_broken) are kept by the house_energy integration since 2026-12-09; this package keeps
+# only the writer script until the overload package moves (then house_energy.load_state_set replaces it).
 # Write ONLY through script.load_state_set (fires event load_state_set, data {key, patch: {...}, nonce: <unique>}; each sensor reacts only to its own key).
 # `last_nonce` lets the writer verify its own write landed.
 # `data` is deep-merged with each patch (null clears a field); it survives restarts (restored).
 # Convention: key = permanent slug, never derived from the load's entity_id.
-template:
-  # Health check: ON when any link in any load_state sensor points at an entity that no longer exists
-  # (states[e] is none; `unavailable` is NOT broken). Re-evaluated every minute via now().
-  - binary_sensor:
-      - name: "Load state links broken"
-        unique_id: load_state_links_broken
-        device_class: problem
-        state: >-
-          {% set _ = now() %}
-          {% set ns = namespace(n=0) %}
-          {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
-            {% for role, e in (s.attributes.get('data') or {}).get('links', {}).items() if e and states[e] is none %}
-              {% set ns.n = ns.n + 1 %}
-            {% endfor %}
-          {% endfor %}
-          {{ ns.n > 0 }}
-        attributes:
-          broken: >-
-            {% set _ = now() %}
-            {% set ns = namespace(b=[]) %}
-            {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
-              {% for role, e in (s.attributes.get('data') or {}).get('links', {}).items() if e and states[e] is none %}
-                {% set ns.b = ns.b + [(s.attributes.get('key') or s.entity_id) ~ '.' ~ role ~ ' = ' ~ e] %}
-              {% endfor %}
-            {% endfor %}
-            {{ ns.b }}
-  # The per-load sensors (sensor.load_state_<key>) moved into the house_energy integration on 2026-12-09 (option
-  # 'registry'): it applies the load_state_set events and publishes the same entity ids and attributes.
-
 # Writer (moved from the UI storage 2026-12-07; same entity id).
 script:
   load_state_set:
