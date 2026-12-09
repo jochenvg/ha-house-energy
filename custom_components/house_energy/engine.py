@@ -599,6 +599,8 @@ class Engine:
         if self.role("battery_soc") and now - self.solar.last_own >= c.SOLAR_TICK_S:
             self.solar.last_own = now
             await self._run(self.solar, now)
+            if self.solar.state is None:  # no plan (an input is missing, e.g. just after a start): try again next tick
+                self.solar.last_own = 0.0
         async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
 
     async def _correction(self, _now: datetime) -> None:
