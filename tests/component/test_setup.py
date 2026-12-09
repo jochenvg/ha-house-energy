@@ -150,3 +150,33 @@ async def test_a_device_linked_to_the_entry_is_moved_to_its_sub_entry(hass):
     assert reg.async_get(dev.id).config_subentry_id is None
     link_devices(hass, entry)
     assert reg.async_get(dev.id).config_subentry_id == sid
+
+
+async def test_a_load_whose_entity_is_unavailable_counts_as_running_while_its_power_says_so(hass):
+    from tests.component.harness import set_states
+
+    _, e, _ = await setup_house(hass, states={"switch.t_pump_mains": "on"})
+    pump = e.devices["pump"]
+    assert hass.states.get("switch.t_pump").state == "unavailable"
+    set_states(hass, {"sensor.t_pump_power": "7.7"})  # standby of the meter
+    assert not e.is_on(pump)
+    set_states(hass, {"sensor.t_pump_power": "143"})
+    assert e.is_on(pump)
+    set_states(hass, {"switch.t_pump_mains": "off"})  # behind a switched-off mains it does not run
+    assert not e.is_on(pump)
+    set_states(hass, {"switch.t_pump_mains": "on", "switch.t_pump": "off"})  # a reachable entity is believed
+    assert not e.is_on(pump)
+    set_states(hass, {"sensor.t_pump_power": "143", "switch.t_pump": "unavailable"})
+    room = e.devices["room1"]  # a shared meter says nothing about one load
+    set_states(hass, {"sensor.t_ac_meter": "900", "climate.t_room1": "unavailable"})
+    assert not e.is_on(room)
+
+
+async def test_the_running_power_is_a_parameter(hass):
+    from tests.component.harness import set_states
+
+    _, e, _ = await setup_house(hass, params={"running_power_w": 200}, states={"switch.t_pump_mains": "on"})
+    set_states(hass, {"sensor.t_pump_power": "143"})
+    assert not e.is_on(e.devices["pump"])
+    set_states(hass, {"sensor.t_pump_power": "250"})
+    assert e.is_on(e.devices["pump"])

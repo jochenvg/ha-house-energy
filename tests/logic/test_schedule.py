@@ -100,3 +100,22 @@ def test_heat_want_keeps_a_banking_run_while_the_battery_is_unknown():
     assert want and policy == "banking"
     want, *_ = sc.heat_want(False, 24, 20, None, True, 28, 90, None, 0.5)
     assert not want
+
+
+def test_effective_changes_counts_an_unavailable_load_that_draws_power():
+    h = lambda hh, mm=0: local(2026, 12, 9, hh, mm)  # noqa: E731
+    entity = [(h(8), "off"), (h(8, 45), "on"), (h(9, 18), "unavailable"), (h(10, 59), "on"), (h(16, 17), "off")]
+    power = [(h(8), "7.7"), (h(8, 45), "143"), (h(10), "141"), (h(16, 17), "7.8")]
+    eff = sc.effective_changes(entity, power, 50)
+    assert eff == [(h(8), "off"), (h(8, 45), "on"), (h(16, 17), "off")]
+    closed, open_ = sc.on_seconds(eff, h(8))
+    assert closed == 7 * 3600 + 32 * 60 and open_ is None
+
+
+def test_effective_changes_an_unavailable_load_at_standby_is_off():
+    h = lambda hh, mm=0: local(2026, 12, 9, hh, mm)  # noqa: E731
+    entity = [(h(8), "on"), (h(9), "unavailable"), (h(10), "on")]
+    power = [(h(8), "143"), (h(9, 5), "7.7"), (h(9, 40), "143")]
+    eff = sc.effective_changes(entity, power, 50)
+    assert eff == [(h(8), "on"), (h(9, 5), "off"), (h(9, 40), "on")]
+    assert sc.effective_changes(entity, [], 50) == [(h(8), "on"), (h(9), "off"), (h(10), "on")]  # no reading: off

@@ -233,6 +233,7 @@
           "command_retry_s": "Command retry s (s)",
           "battery_setting_interval_s": "Battery setting interval s (s)",
           "hysteresis_c": "Hysteresis c (deg)",
+          "running_power_w": "Running power w (W)",
           "must_run_margin_h": "Must run margin h (h)"
         },
         "data_description": {
@@ -240,6 +241,7 @@
           "command_retry_s": "A command for the same device is not repeated within this",
           "battery_setting_interval_s": "The battery settings change at most this often",
           "hysteresis_c": "Degrees past a target before a run starts or stops",
+          "running_power_w": "A load whose own entity is unavailable counts as running above this power (set above its standby power)",
           "must_run_margin_h": "A timed load must run when needed >= left - this"
         }
       },
@@ -272,7 +274,7 @@
           "temp_keep_s": "Temp keep s (s)"
         },
         "data_description": {
-          "temp_trust_s": "A thermal load's reading is trusted after its requirements ran this long",
+          "temp_trust_s": "A reading is trusted after the required loads ran this long",
           "temp_average_s": "Mean over this long",
           "temp_keep_s": "Last trusted temperature kept this long"
         }
