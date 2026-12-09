@@ -93,6 +93,7 @@ class HouseEnergyOptionsFlow(OptionsFlow):
                 EntitySelector(EntitySelectorConfig(domain="sensor", device_class="temperature")),
             vol.Required(c.OPT_WEATHER, default=current.get(c.OPT_WEATHER, c.DEFAULT_WEATHER)):
                 EntitySelector(EntitySelectorConfig(domain="weather")),
+            vol.Required(c.OPT_LIVE, default=current.get(c.OPT_LIVE, False)): bool,
         })
         return self.async_show_form(step_id="house", data_schema=schema)
 

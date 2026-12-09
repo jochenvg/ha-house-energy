@@ -49,6 +49,10 @@ ENFORCE = "input_boolean.energy_allocator_enforce"
 DEFAULT_PRIORITY = 5
 GRID_CHARGE_ON_W = 50  # battery_grid_charge counts as running only while grid_to_battery exceeds this
 
+# live: what the controllers act through (the YAML device scripts and the per-load records), and their act switches
+LOAD_STATE_EVENT = "load_state_set"
+ACT = "input_boolean.{}_controller_act"
+
 # the running pyscript allocator, compared against in shadow mode
 PYSCRIPT_ALLOCATOR = "sensor.energy_allocator"
 PYSCRIPT_BALANCE_LAST = "sensor.energy_balance_last_interval"
@@ -66,6 +70,7 @@ EMDATA_LIVE_POWER = {"grid": "sensor.grid_shelly_energy_meter_power", "ac": "sen
                      "inverters": None}
 
 # house inputs (options, "House" step)
+OPT_LIVE = "live"  # the integration acts (writes requests and grants, runs the device scripts); off = shadow next to pyscript
 OPT_OCCUPANCY = "occupancy_sensor"  # any binary_sensor: its logic stays outside the integration
 OPT_OUTDOOR = "outdoor_temperature_sensor"
 OPT_WEATHER = "weather_entity"

@@ -34,7 +34,11 @@
         "data": {
           "occupancy_sensor": "Occupancy",
           "outdoor_temperature_sensor": "Outdoor temperature",
-          "weather_entity": "Weather forecast"
+          "weather_entity": "Weather forecast",
+          "live": "Live: act in place of the pyscript apps"
+        },
+        "data_description": {
+          "live": "On: this integration writes the grants and requests, runs the device scripts and sets the battery charging (each controller still only acts while its act switch is on). Turn the pyscript apps comfort, pool, solar, allocator, energy_balance, supply_stack and pv_nowcast off first. Off: it only decides and compares (shadow)."
         }
       },
       "meter": {
