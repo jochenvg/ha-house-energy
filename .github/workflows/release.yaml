@@ -1,0 +1,31 @@
+name: release
+
+# Push a tag vX.Y.Z (matching the version in manifest.json) to publish a GitHub release; HACS installs from releases.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the tag matches the versions in manifest.json and pyproject.toml
+        run: |
+          m=$(python3 -c "import json; print(json.load(open('custom_components/house_energy/manifest.json'))['version'])")
+          p=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "tag $GITHUB_REF_NAME, manifest $m, pyproject $p"
+          [ "v$m" = "$GITHUB_REF_NAME" ] && [ "$p" = "$m" ]
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements_test.txt
+      - run: ruff check .
+      - run: pytest -q
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

@@ -272,7 +272,7 @@
           "temp_keep_s": "Temp keep s (s)"
         },
         "data_description": {
-          "temp_trust_s": "A thermal load's reading is trusted after its requirements ran this long",
+          "temp_trust_s": "A reading is trusted after the required loads ran this long",
           "temp_average_s": "Mean over this long",
           "temp_keep_s": "Last trusted temperature kept this long"
         }
