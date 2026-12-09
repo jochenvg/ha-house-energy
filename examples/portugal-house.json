@@ -207,8 +207,8 @@
       "role": "load",
       "kind": "thermal",
       "entity": "climate.pool_heat_pump",
-      "power_w": 1800,
-      "typical_w": 1200,
+      "power_w": 1200,
+      "typical_w": 1000,
       "power_sensor": "sensor.pool_heat_pump_mains_power",
       "requires": [
         "pool_pump",
