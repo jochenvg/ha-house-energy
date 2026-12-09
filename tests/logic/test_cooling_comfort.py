@@ -1,7 +1,9 @@
 import pytest
 from helpers import local
 from logic import comfort as c
-from logic.cooling import K_DEFAULT, learn_k, outdoor_at, project
+from logic.cooling import learn_k, outdoor_at, project
+
+K_DEFAULT = 0.009
 
 
 def night_stats(k, tz, ac_w=0.0, nights=2, t_room=20.0, t_out=8.0):
@@ -18,13 +20,13 @@ def night_stats(k, tz, ac_w=0.0, nights=2, t_room=20.0, t_out=8.0):
 
 
 def test_learn_k_recovers_the_rate(tz):
-    ks = learn_k(night_stats(0.012, tz), "out", {"bed": ["room"]}, {"bed": ["ac"]}, tz)
+    ks = learn_k(night_stats(0.012, tz), "out", {"bed": ["room"]}, {"bed": ["ac"]}, tz, K_DEFAULT)
     assert ks["bed"]["k"] == pytest.approx(0.012, rel=0.02)
     assert ks["bed"]["samples"] >= 4
 
 
 def test_learn_k_ignores_hours_with_the_ac_running(tz):
-    ks = learn_k(night_stats(0.012, tz, ac_w=900.0), "out", {"bed": ["room"]}, {"bed": ["ac"]}, tz)
+    ks = learn_k(night_stats(0.012, tz, ac_w=900.0), "out", {"bed": ["room"]}, {"bed": ["ac"]}, tz, K_DEFAULT)
     assert ks["bed"] == {"k": K_DEFAULT, "samples": 0}
 
 
@@ -38,6 +40,7 @@ def test_outdoor_at_and_project():
     assert t == pytest.approx(10 + 10 * 0.99 ** 10)
 
 
+SOLAR = [10, 9, 11, 12, 13]  # solar hours, best first
 OCC = c.Policy("occupied", heat=True, cool=True, heat_target=21, cool_target=26, ceiling=1.0,
                sources=["pv", "battery", "grid"])
 
@@ -61,6 +64,11 @@ def test_banking_hysteresis():
     assert c.banking(True, 22.3, True, 92, 22, 95) is not None  # continues to target + 0.5 and min - 3
     assert c.banking(True, 22.6, True, 95, 22, 95) is None
     assert c.banking(False, 15.0, False, 100, 22, 95) is None
+
+
+def test_hysteresis_is_a_policy_field():
+    pol = c.Policy("x", heat=True, cool=False, heat_target=20, cool_target=None, hyst=1.0)
+    assert c.demand(pol, 19.5, None)[0] is None and c.demand(pol, 18.9, None)[0] == "heat"
 
 
 def test_setpoint_offset_step_and_clamp():
@@ -92,10 +100,10 @@ def test_granted_needs_an_unexpired_grant():
 
 
 def test_announcement(tz):
-    a = c.announcement(local(2026, 12, 8, 20), 5, True, True, OCC, {})
+    a = c.announcement(local(2026, 12, 8, 20), 5, True, True, OCC, {}, 8, SOLAR, 0.5, 1.0, 3)
     assert a["forecast_day"] == "2026-12-09" and a["forecast_total_kwh"] == pytest.approx(0.5 * 5 * 14)
     vac = c.Policy("vacant", heat=True, cool=False, heat_target=18, cool_target=None)
-    a = c.announcement(local(2026, 12, 8, 20), 5, False, True, vac, {"b1": 17.4, "b2": 17.6, "l": 16.7})
+    a = c.announcement(local(2026, 12, 8, 20), 5, False, True, vac, {"b1": 17.4, "b2": 17.6, "l": 16.7}, 8, SOLAR, 0.5, 1.0, 3)
     assert a["forecast_total_kwh"] == pytest.approx(2 * 3 * 1.0)
     assert a["forecast_kwh"][9] == 2.0
-    assert c.announcement(local(2026, 12, 8, 20), 5, True, False, OCC, {})["forecast_total_kwh"] == 0
+    assert c.announcement(local(2026, 12, 8, 20), 5, True, False, OCC, {}, 8, SOLAR, 0.5, 1.0, 3)["forecast_total_kwh"] == 0

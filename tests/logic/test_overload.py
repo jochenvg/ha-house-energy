@@ -1,15 +1,15 @@
-"""Overload protection, the pure parts: the same results as the YAML templates."""
+"""Overload protection, the pure parts."""
 
-from datetime import datetime
+from logic import overload as ov
+from logic.overload import Limits, ShedItem
 
-from custom_components.house_energy.logic import overload as ov
-
-PERIODS = {"Period 1": "00:00-08:00/1234567/+", "Period 2": "08:00-00:00/1234567/-"}
+LIM = Limits(contracted_w=6900, reserve_occupied_w=1900, reserve_vacant_w=900, nominal_v=230, default_pf=0.95,
+             min_pf=0.9, cap_a=30)
 
 
 def thr(**kw):
-    args = dict(voltage=230, current=10, apparent=2300, power_factor=0.98, grid_power=2200, occupied=True,
-                batt_power=-500, max_discharge=5000, soc_is_ok=True, tou_discharge=True, cap_a=30)
+    args = dict(limits=LIM, voltage=230, current=10, apparent=2300, power_factor=0.98, grid_power=2200, occupied=True,
+                batt_power=-500, max_discharge=5000, soc_is_ok=True, discharge_period=True)
     args.update(kw)
     return ov.threshold(**args)
 
@@ -21,21 +21,13 @@ def test_import_current():
     assert ov.import_current("3", None) is None
 
 
-def test_tou_period():
-    t = ov.tou_period(PERIODS, datetime(2026, 12, 9, 7, 50))
-    assert t == {"sign": "+", "into": 470, "left": 10}
-    t = ov.tou_period(PERIODS, datetime(2026, 12, 9, 23, 0))
-    assert t == {"sign": "-", "into": 900, "left": 60}  # 00:00 end = 1440
-    assert ov.tou_period({"Period 1": "bad"}, datetime(2026, 12, 9, 7))["sign"] == ""
-    assert ov.tou_period({"Period 1": "08:00-09:00/6/-"}, datetime(2026, 12, 9, 8, 30))["sign"] == ""  # Wednesday
-
-
 def test_soc_ok_hysteresis():
-    assert ov.soc_ok(16, 10, False) is True
-    assert ov.soc_ok(15.5, 10, True) is True
-    assert ov.soc_ok(15.5, 10, False) is False
-    assert ov.soc_ok(14.9, 10, True) is False
-    assert ov.soc_ok(None, 10, True) is False
+    assert ov.soc_ok(16, 10, False, 6, 5) is True
+    assert ov.soc_ok(15.5, 10, True, 6, 5) is True
+    assert ov.soc_ok(15.5, 10, False, 6, 5) is False
+    assert ov.soc_ok(14.9, 10, True, 6, 5) is False
+    assert ov.soc_ok(None, 10, True, 6, 5) is False
+    assert ov.soc_ok(12, 10, False, 2, 1) is True  # the margins are parameters
 
 
 def test_threshold_occupied_discharging():
@@ -47,8 +39,16 @@ def test_threshold_occupied_discharging():
     assert t["base_w"] == 6000 and t["reserve_w"] == 900 and t["threshold_w"] == 6900
 
 
+def test_threshold_follows_the_installation():
+    small = Limits(contracted_w=3450, reserve_occupied_w=500, reserve_vacant_w=200, nominal_v=230, default_pf=0.95,
+                   min_pf=0.9, cap_a=14)
+    t = thr(limits=small, discharge_period=False)
+    assert t["threshold_w"] == 2950 and t["state"] == round(2950 / (230 * 0.98), 2)
+    assert thr(limits=small)["cap_a"] == 14
+
+
 def test_threshold_without_battery():
-    t = thr(tou_discharge=False)
+    t = thr(discharge_period=False)
     assert t["threshold_w"] == 5000 and t["state"] == round(5000 / (230 * 0.98), 2)
     t = thr(batt_power=800, grid_power=1500)  # grid charging
     assert t["grid_charging"] and not t["battery_may_discharge"] and t["threshold_w"] == 5000
@@ -63,12 +63,10 @@ def test_threshold_voltage_and_pf_fallbacks():
     assert t["volts"] == 230 and t["power_factor"] == 0.9
 
 
-def records(**on):
-    out = {}
-    for k in ("pool_heat_pump", "bedroom_1_ac", "bedroom_2_ac", "bedroom_3_ac", "lounge_1_ac", "battery_grid_charge"):
-        out[k] = {"links": {"control": f"x.{k}", "power": f"sensor.{k}_power"},
-                  "start": {"by": on.get(k)} if k in on else {}}
-    return out
+def items(**on):
+    steps = {"hp": 1, "b1": 2, "b2": 2, "b3": 3, "lounge": 5, "grid_charge": 90}
+    return [ShedItem(k, step, f"x.{k}", f"sensor.{k}_power", auto=on.get(k) not in (None, "manual"),
+                     grid_charge=k == "grid_charge") for k, step in steps.items()]
 
 
 def states(on):
@@ -76,25 +74,30 @@ def states(on):
 
 
 def test_shed_plan_auto_first_then_manual():
-    r = records(bedroom_1_ac="comfort", bedroom_3_ac="manual", lounge_1_ac="comfort")
-    plan = ov.shed_plan(r, states({"bedroom_1_ac", "bedroom_3_ac", "lounge_1_ac"}), False)
-    assert plan["auto"] == {"step": 2, "keys": ["bedroom_1_ac"], "power": ["sensor.bedroom_1_ac_power"]}
+    it = items(b1="comfort", b3="manual", lounge="comfort")
+    plan = ov.shed_plan(it, states({"b1", "b3", "lounge"}), False)
+    assert plan["auto"] == {"step": 2, "keys": ["b1"], "power": ["sensor.b1_power"]}
     assert plan["manual"]["step"] == 2
-    r = records(bedroom_1_ac="comfort", bedroom_2_ac="manual", lounge_1_ac="comfort")
-    plan = ov.shed_plan(r, states({"bedroom_1_ac", "bedroom_2_ac", "lounge_1_ac"}), False)
-    assert plan["auto"]["keys"] == ["lounge_1_ac"]  # the pair is not all automation-started
-    assert plan["manual"]["keys"] == ["bedroom_1_ac", "bedroom_2_ac"]
+    it = items(b1="comfort", b2="manual", lounge="comfort")
+    plan = ov.shed_plan(it, states({"b1", "b2", "lounge"}), False)
+    assert plan["auto"]["keys"] == ["lounge"]  # the pair is not all automation-started
+    assert plan["manual"]["keys"] == ["b1", "b2"]
+
+
+def test_steps_are_numbered_among_the_steps_that_exist():
+    plan = ov.shed_plan(items(lounge="comfort"), states({"lounge"}), False)
+    assert plan["auto"]["step"] == 4  # steps 1, 2, 3, 5 -> the 4th
 
 
 def test_shed_plan_grid_charge_only_while_charging():
-    r = records()
-    st = states({"battery_grid_charge"})
-    assert ov.shed_plan(r, st, False) == {"auto": {}, "manual": {}}
-    assert ov.shed_plan(r, st, True)["auto"]["keys"] == ["battery_grid_charge"]
-    assert ov.running_count(r, st) == 0
+    it = items()
+    st = states({"grid_charge"})
+    assert ov.shed_plan(it, st, False) == {"auto": {}, "manual": {}}
+    assert ov.shed_plan(it, st, True)["auto"]["keys"] == ["grid_charge"]
+    assert ov.running_count(it, st) == 0
 
 
 def test_missing_control_entity_counts_as_off():
-    r = {"bedroom_1_ac": {"links": {"control": "climate.gone"}}}
-    assert ov.shed_plan(r, lambda e: None, False) == {"auto": {}, "manual": {}}
-    assert ov.running_count(r, lambda e: None) == 0
+    it = [ShedItem("a", 1, "climate.gone", None, True)]
+    assert ov.shed_plan(it, lambda e: None, False) == {"auto": {}, "manual": {}}
+    assert ov.running_count(it, lambda e: None) == 0

@@ -3,20 +3,20 @@
     "step": {
       "user": {
         "title": "House energy",
-        "description": "Adds house energy: energy balance, supply stack, allocator and controllers in shadow mode (they decide next to pyscript and never act). The house's current devices are added as sub-entries when it first starts. The grid meter and house inputs are under Configure."
+        "description": "Creates the integration. Then use Configure to choose your entities and parameters, and add your devices."
       },
       "reconfigure": {
-        "title": "Database",
-        "description": "The database connection string for logging the meter's minute records (postgres://user:password@host:5432/db). Stored as a secret and never shown back. Connection string stored: {dsn_set}. Leave empty to keep it.",
+        "title": "Database connection",
+        "description": "Connection string of the database for the meter records (a secret). Set: {dsn_set}. Leave empty to keep it.",
         "data": {
-          "database_dsn": "Database connection string"
+          "database_dsn": "Connection string"
         }
       }
     },
     "abort": {
       "single_instance_allowed": "House energy is already set up.",
-      "reconfigure_successful": "Database connection string saved.",
-      "reconfigure_unchanged": "Nothing changed: the stored connection string is kept."
+      "reconfigure_successful": "Saved.",
+      "reconfigure_unchanged": "Nothing changed."
     }
   },
   "options": {
@@ -24,57 +24,287 @@
       "init": {
         "title": "House energy",
         "menu_options": {
-          "house": "House inputs",
-          "meter": "Grid meter EMData"
+          "roles_grid": "Entities: Grid meter",
+          "roles_solar": "Entities: Solar",
+          "roles_battery": "Entities: Battery",
+          "roles_tariff": "Entities: Tariff",
+          "roles_house": "Entities: House",
+          "params_site": "Parameters: Site",
+          "params_battery": "Parameters: Battery",
+          "params_solar": "Parameters: Solar",
+          "params_overload": "Parameters: Overload protection",
+          "params_timing": "Parameters: Timing",
+          "params_comfort": "Parameters: Comfort",
+          "params_thermal": "Parameters: Thermal loads",
+          "params_occupancy": "Parameters: Occupancy",
+          "params_meter": "Parameters: Meter ingest (Shelly EMData)"
         }
       },
-      "house": {
-        "title": "House inputs",
-        "description": "Entities the controllers read. Occupancy can be any binary sensor: its logic stays outside this integration.",
+      "roles_grid": {
+        "title": "Entities: Grid meter",
+        "description": "Choose the entity that plays each role. Leave a role empty when you do not have it.",
         "data": {
-          "occupancy_sensor": "Occupancy",
-          "outdoor_temperature_sensor": "Outdoor temperature",
-          "weather_entity": "Weather forecast",
-          "live": "Live: act in place of the pyscript apps",
-          "registry": "Own the load registry (sensor.load_state_*)",
-          "actions": "Run the device sequences here (not the YAML scripts)",
-          "own_settings": "Use this integration's settings (not the YAML helpers)",
-          "own_prices": "Own the energy prices and the battery cost model",
-          "own_occupancy": "Own the house occupancy sensor",
-          "overload": "Grid overload protection"
+          "grid_power": "Grid power",
+          "grid_current": "Grid current",
+          "grid_voltage": "Grid voltage",
+          "grid_power_factor": "Grid power factor",
+          "grid_apparent_power": "Grid apparent power"
         },
         "data_description": {
-          "live": "On: this integration writes the grants and requests, runs the device scripts and sets the battery charging (each controller still only acts while its act switch is on). Turn the pyscript apps comfort, pool, solar, allocator, energy_balance, supply_stack and pv_nowcast off first. Off: it only decides and compares (shadow).",
-          "registry": "On: this integration keeps the loads' records and publishes sensor.load_state_<key> itself. First remove the template sensors from packages/load_state.yaml and their entity registry entries. Off: it mirrors the YAML sensors and checks its copy against them.",
-          "actions": "On: the safe start/stop sequences (ACs, pool pump, pool heat pump) run in this integration instead of the scripts load_start_climate, load_stop_climate and pool_*. The scripts stay for the YAML that still calls them.",
-          "own_settings": "On: the controllers read the switch, number and select entities of this integration. Turning it on imports the helpers' values once more; while the helpers exist they are kept in step both ways, so the dashboards keep working until they are retired.",
-          "own_prices": "On: sensor.energy_price_* and sensor.battery_stored_energy_cost are published here (same entity ids). First delete packages/energy_prices.yaml and the template entities' registry entries. Off: the YAML publishes them and this keeps a copy of the cost model.",
-          "own_occupancy": "On: binary_sensor.house_occupancy is published here from the entities labelled occupancy_source and the 'House occupied (manual)' switch. First delete packages/occupancy.yaml and its registry entries.",
-          "overload": "off: the YAML protects. shadow: the YAML protects; this computes the same and compares (writes nothing). live: this protects (delete packages/overload.yaml, the two owner automations and their registry entries first)."
+          "grid_power": "Grid power in W, positive while importing",
+          "grid_current": "Grid current in A (needed for overload protection)",
+          "grid_voltage": "Grid voltage in V",
+          "grid_power_factor": "Grid power factor",
+          "grid_apparent_power": "Grid apparent power in VA"
         }
       },
-      "meter": {
-        "title": "Grid meter EMData",
-        "description": "Connects to the Shelly Pro 3EM for its per-minute energy records: quarter-hour net energy per channel and, optionally, logging to the database. Turn pyscript's shelly_ingest off first, so the meter keeps two connections. Database connection string stored: {dsn_set} (set it with Reconfigure on the integration).",
+      "roles_solar": {
+        "title": "Entities: Solar",
+        "description": "Choose the entity that plays each role. Leave a role empty when you do not have it.",
         "data": {
-          "emdata_enabled": "Connect to the meter (EMData)",
-          "shelly_host": "Meter address",
-          "shelly_device_id": "Device id (the shelly column in the database)",
-          "database_logging": "Log the minute records to the database"
+          "inverter_power": "Inverter power",
+          "pv_power": "Pv power",
+          "forecast_today": "Forecast today",
+          "forecast_tomorrow": "Forecast tomorrow",
+          "forecast_remaining": "Forecast remaining"
+        },
+        "data_description": {
+          "inverter_power": "Inverter AC output power in W",
+          "pv_power": "PV DC input power in W",
+          "forecast_today": "Solar forecast for today in kWh",
+          "forecast_tomorrow": "Solar forecast for tomorrow in kWh",
+          "forecast_remaining": "Solar forecast for the rest of today in kWh"
         }
-      }
-    },
-    "error": {
-      "dsn_required": "Logging needs a database connection string: set it first with Reconfigure on the integration."
-    }
-  },
-  "entity": {
-    "sensor": {
-      "meter_connection": {
-        "name": "Meter connection",
-        "state": {
-          "connected": "Connected",
-          "disconnected": "Disconnected"
+      },
+      "roles_battery": {
+        "title": "Entities: Battery",
+        "description": "Choose the entity that plays each role. Leave a role empty when you do not have it.",
+        "data": {
+          "battery_power": "Battery power",
+          "battery_soc": "Battery soc",
+          "battery_capacity": "Battery capacity",
+          "battery_energy": "Battery energy",
+          "battery_end_of_discharge": "Battery end of discharge",
+          "battery_max_discharge_power": "Battery max discharge power",
+          "battery_total_charge": "Battery total charge",
+          "battery_total_discharge": "Battery total discharge",
+          "battery_tou_periods": "Battery tou periods",
+          "battery_grid_charge_switch": "Battery grid charge switch",
+          "battery_grid_charge_cutoff": "Battery grid charge cutoff",
+          "battery_grid_charge_power": "Battery grid charge power",
+          "battery_forcible_state": "Battery forcible state",
+          "battery_stop_charge": "Battery stop charge"
+        },
+        "data_description": {
+          "battery_power": "Battery power in W, positive while charging",
+          "battery_soc": "Battery state of charge in %",
+          "battery_capacity": "Battery rated capacity in Wh",
+          "battery_energy": "Energy stored in the battery in Wh",
+          "battery_end_of_discharge": "End-of-discharge state of charge in %",
+          "battery_max_discharge_power": "Maximum discharge power in W",
+          "battery_total_charge": "Total energy charged in kWh (a counter)",
+          "battery_total_discharge": "Total energy discharged in kWh (a counter)",
+          "battery_tou_periods": "Charge / discharge periods (attributes 'Period N')",
+          "battery_grid_charge_switch": "Switch that permits charging from the grid",
+          "battery_grid_charge_cutoff": "Grid-charge cutoff state of charge in %",
+          "battery_grid_charge_power": "Grid-charge maximum power in W",
+          "battery_forcible_state": "State of a forced charge (to know whether one runs)",
+          "battery_stop_charge": "Button that stops a forced charge"
+        }
+      },
+      "roles_tariff": {
+        "title": "Entities: Tariff",
+        "description": "Choose the entity that plays each role. Leave a role empty when you do not have it.",
+        "data": {
+          "offpeak_schedule": "Offpeak schedule"
+        },
+        "data_description": {
+          "offpeak_schedule": "On while the cheap (off-peak) tariff applies; a schedule's next event gives the next change"
+        }
+      },
+      "roles_house": {
+        "title": "Entities: House",
+        "description": "Choose the entity that plays each role. Leave a role empty when you do not have it.",
+        "data": {
+          "house_load_power": "House load power",
+          "weather": "Weather",
+          "outdoor_temperature": "Outdoor temperature"
+        },
+        "data_description": {
+          "house_load_power": "Total house consumption in W (statistics for the load profile)",
+          "weather": "Weather entity with an hourly forecast",
+          "outdoor_temperature": "Outdoor temperature in degrees C"
+        }
+      },
+      "params_site": {
+        "title": "Parameters: Site",
+        "data": {
+          "contracted_power_w": "Contracted power w (W)",
+          "nominal_voltage": "Nominal voltage (V)",
+          "default_power_factor": "Default power factor",
+          "min_power_factor": "Min power factor",
+          "inverter_efficiency": "Inverter efficiency",
+          "assumed_power_factor": "Assumed power factor",
+          "day_start_hour": "Day start hour (h)",
+          "day_end_hour": "Day end hour (h)"
+        },
+        "data_description": {
+          "contracted_power_w": "Contracted (rated) power of the grid connection",
+          "nominal_voltage": "Voltage used when the meter gives none",
+          "default_power_factor": "Power factor used when the meter gives none",
+          "min_power_factor": "Lowest power factor trusted from the meter",
+          "inverter_efficiency": "DC to AC efficiency of the inverters",
+          "assumed_power_factor": "Conservative power factor for the grid headroom",
+          "day_start_hour": "Start of the battery day and of the daily run time (local hour)",
+          "day_end_hour": "End of the battery discharge window (local hour)"
+        }
+      },
+      "params_battery": {
+        "title": "Parameters: Battery",
+        "data": {
+          "battery_capacity_kwh": "Battery capacity kwh (kWh)",
+          "battery_end_of_discharge_pct": "Battery end of discharge pct (%)",
+          "battery_max_discharge_kw": "Battery max discharge kw (kW)",
+          "battery_reserve_margin_pct": "Battery reserve margin pct (%)",
+          "grid_charge_min_w": "Grid charge min w (W)"
+        },
+        "data_description": {
+          "battery_capacity_kwh": "Rated capacity (used when no capacity role)",
+          "battery_end_of_discharge_pct": "End-of-discharge level (used when no role)",
+          "battery_max_discharge_kw": "Maximum discharge power (used when no role)",
+          "battery_reserve_margin_pct": "Reserve kept above the end-of-discharge level",
+          "grid_charge_min_w": "Lowest grid-charge power the planner sets"
+        }
+      },
+      "params_solar": {
+        "title": "Parameters: Solar",
+        "data": {
+          "pv_tilt": "Pv tilt (deg)",
+          "pv_azimuth": "Pv azimuth (deg)",
+          "pv_array_factor": "Pv array factor",
+          "pv_max_dc_w": "Pv max dc w (W)",
+          "pv_clear_max": "Pv clear max"
+        },
+        "data_description": {
+          "pv_tilt": "Tilt of the PV array from horizontal",
+          "pv_azimuth": "Azimuth from south, positive towards west",
+          "pv_array_factor": "W of DC power per W/m2 of plane irradiance",
+          "pv_max_dc_w": "DC input limit of the inverters",
+          "pv_clear_max": "Best output as a multiple of the clear-sky model"
+        }
+      },
+      "params_overload": {
+        "title": "Parameters: Overload protection",
+        "data": {
+          "overload_enabled": "Overload enabled",
+          "overload_level1_cap_a": "Overload level1 cap a (A)",
+          "overload_level2_a": "Overload level2 a (A)",
+          "overload_reserve_occupied_w": "Overload reserve occupied w (W)",
+          "overload_reserve_vacant_w": "Overload reserve vacant w (W)",
+          "overload_level1_delay_s": "Overload level1 delay s (s)",
+          "overload_level2_delay_s": "Overload level2 delay s (s)",
+          "overload_blind_shed_s": "Overload blind shed s (s)",
+          "overload_blind_clear_s": "Overload blind clear s (s)",
+          "overload_bar_s": "Overload bar s (s)",
+          "overload_soc_on_margin": "Overload soc on margin (%)",
+          "overload_soc_off_margin": "Overload soc off margin (%)",
+          "grid_charge_shed_step": "Grid charge shed step"
+        },
+        "data_description": {
+          "overload_enabled": "Act on grid overload (needs the grid current role)",
+          "overload_level1_cap_a": "Level 1 threshold cap",
+          "overload_level2_a": "Level 2 (emergency) threshold",
+          "overload_reserve_occupied_w": "Battery reserve counted when occupied",
+          "overload_reserve_vacant_w": "Battery reserve counted when vacant",
+          "overload_level1_delay_s": "Level 1 must hold this long",
+          "overload_level2_delay_s": "Level 2 must hold this long",
+          "overload_blind_shed_s": "Blind this long: shed automation-started loads",
+          "overload_blind_clear_s": "Readings back this long: clear the blind bar",
+          "overload_bar_s": "How long a shed load is barred from restarting",
+          "overload_soc_on_margin": "Battery counts as available above floor + this",
+          "overload_soc_off_margin": "Battery stops counting below floor + this",
+          "grid_charge_shed_step": "Shed step of the battery grid-charge permission"
+        }
+      },
+      "params_timing": {
+        "title": "Parameters: Timing",
+        "data": {
+          "grant_grace_s": "Grant grace s (s)",
+          "command_retry_s": "Command retry s (s)",
+          "battery_setting_interval_s": "Battery setting interval s (s)",
+          "hysteresis_c": "Hysteresis c (deg)",
+          "must_run_margin_h": "Must run margin h (h)"
+        },
+        "data_description": {
+          "grant_grace_s": "A missing or denied grant stops our load after this long",
+          "command_retry_s": "A command for the same device is not repeated within this",
+          "battery_setting_interval_s": "The battery settings change at most this often",
+          "hysteresis_c": "Degrees past a target before a run starts or stops",
+          "must_run_margin_h": "A timed load must run when needed >= left - this"
+        }
+      },
+      "params_comfort": {
+        "title": "Parameters: Comfort",
+        "data": {
+          "cooling_rate_default": "Cooling rate default (1/h)",
+          "idle_power_w": "Idle power w (W)",
+          "night_start_hour": "Night start hour (h)",
+          "night_end_hour": "Night end hour (h)",
+          "comfort_avg_kw_per_room": "Comfort avg kw per room (kW)",
+          "comfort_vacant_run_kw": "Comfort vacant run kw (kW)",
+          "comfort_vacant_run_hours": "Comfort vacant run hours (h)"
+        },
+        "data_description": {
+          "cooling_rate_default": "Room cooling rate until one is learned",
+          "idle_power_w": "Below this a device counts as idle when learning",
+          "night_start_hour": "Learning of the cooling rate uses hours from here ...",
+          "night_end_hour": "... until here (local hours)",
+          "comfort_avg_kw_per_room": "Planning: mean draw of an occupied room all day",
+          "comfort_vacant_run_kw": "Planning: draw of a vacant room that heats",
+          "comfort_vacant_run_hours": "Planning: solar hours a vacant room heats"
+        }
+      },
+      "params_thermal": {
+        "title": "Parameters: Thermal loads",
+        "data": {
+          "temp_trust_s": "Temp trust s (s)",
+          "temp_average_s": "Temp average s (s)",
+          "temp_keep_s": "Temp keep s (s)"
+        },
+        "data_description": {
+          "temp_trust_s": "A thermal load's reading is trusted after its requirements ran this long",
+          "temp_average_s": "Mean over this long",
+          "temp_keep_s": "Last trusted temperature kept this long"
+        }
+      },
+      "params_occupancy": {
+        "title": "Parameters: Occupancy",
+        "data": {
+          "occupancy_label": "Occupancy label",
+          "occupied_hold_h": "Occupied hold h (h)"
+        },
+        "data_description": {
+          "occupancy_label": "Label name of the entities that show presence",
+          "occupied_hold_h": "Occupied this long after the last activity"
+        }
+      },
+      "params_meter": {
+        "title": "Parameters: Meter ingest (Shelly EMData)",
+        "data": {
+          "emdata_enabled": "Emdata enabled",
+          "emdata_host": "Emdata host",
+          "emdata_device_id": "Emdata device id",
+          "emdata_channels": "Emdata channels",
+          "emdata_live_power": "Emdata live power",
+          "database_logging": "Database logging"
+        },
+        "data_description": {
+          "emdata_enabled": "Ingest a Shelly Pro 3EM's EMData",
+          "emdata_host": "Host of the Shelly",
+          "emdata_device_id": "Device id used in the database",
+          "emdata_channels": "One 'component=name' per line, e.g. em1data:0=grid",
+          "emdata_live_power": "One 'name=power sensor' per line (bridges the current minute)",
+          "database_logging": "Write the minute records to the database (DSN in Reconfigure)"
         }
       }
     }
@@ -89,88 +319,86 @@
       "step": {
         "device": {
           "title": "Device",
-          "description": "A managed load asks for energy through a controller. A follower runs exactly while its leader runs. A mains is a supply switch for other devices.",
+          "description": "A load to manage, a follower of another device, or a mains switch.",
           "data": {
             "name": "Name",
             "role": "Role",
-            "entity": "Controlled entity"
+            "entity": "Entity"
           }
         },
         "load": {
-          "title": "Managed load",
+          "title": "Load",
           "data": {
-            "controller": "Controller",
-            "priority": "Priority (10 wins a shortage)",
-            "power_w": "Peak power",
+            "kind": "Kind",
+            "power_w": "Peak power (W)",
+            "typical_w": "Typical power (W, 0 = peak)",
             "power_sensor": "Power sensor",
-            "shared_power_sensor": "Shared power meter",
-            "temperature_sensors": "Room temperature sensors (averaged)",
-            "setpoint_offset": "Setpoint offset",
-            "requires": "Requires (must be on first)",
-            "ready_after_s": "Dependents may start after it has run for",
-            "start_timeout_s": "Wait for it to become available, up to",
-            "presets": "Set before start (entity: value)",
-            "stop_sensor": "Stop is verified when this power sensor",
-            "stop_below_w": "drops below",
-            "stop_timeout_s": "Stop timeout"
-          },
-          "data_description": {
-            "presets": "For example the pool pump's mode and speed: select.back_garden_pool_pump_mode: manual_inverter",
-            "requires": "Stopping a requirement stops this device first; a requirement that goes off stops it at once."
+            "shared_power_sensor": "Shared power sensor (meter of several loads)",
+            "temperature_sensors": "Temperature sensors (averaged)",
+            "shed_step": "Shed step (lowest is shed first)",
+            "requires": "Requires (must run / be on first)",
+            "ready_after_s": "Ready after running (s)",
+            "start_timeout_s": "Wait for availability (s)",
+            "presets": "Presets (entity: value, set before start)",
+            "stop_sensor": "Stop sensor (power)",
+            "stop_below_w": "Stopped below (W)",
+            "stop_timeout_s": "Wait for stop (s)"
           }
         },
         "follower": {
           "title": "Follower",
           "data": {
-            "follows": "Leader",
-            "requires": "Requires (must be on first)",
-            "start_timeout_s": "Wait for it to become available, up to",
-            "stop_timeout_s": "Stop timeout"
+            "follows": "Follows",
+            "requires": "Requires",
+            "start_timeout_s": "Wait for availability (s)",
+            "stop_timeout_s": "Wait for stop (s)"
           }
         },
         "mains": {
           "title": "Mains switch",
           "data": {
             "mains_policy": "Policy",
-            "force_off_after_restore": "After a restore, switch dependents off if they resume by themselves",
-            "requires": "Requires (must be on first)",
-            "ready_after_s": "Dependents may start after it has run for",
-            "start_timeout_s": "Wait for it to become available, up to"
+            "after_overload": "After an overload",
+            "requires": "Requires",
+            "ready_after_s": "Ready after on (s)",
+            "start_timeout_s": "Wait for availability (s)"
           }
         }
       },
       "error": {
-        "duplicate_entity": "Another device already controls this entity.",
-        "duplicate_key": "Another device already has this name key (the entity's object id).",
+        "duplicate_entity": "Another device already uses this entity.",
+        "duplicate_key": "A device with this name exists.",
+        "bad_name": "Choose another name.",
         "bad_role": "Unknown role.",
         "requires_itself": "A device cannot require itself.",
-        "unknown_requirement": "A requirement no longer exists.",
-        "follower_needs_leader": "A follower needs exactly one leader.",
-        "unknown_leader": "The leader no longer exists.",
-        "leader_is_mains": "A mains switch cannot be a leader: make it a requirement.",
-        "only_followers_follow": "Only followers have a leader.",
-        "load_needs_controller": "A managed load needs a controller.",
+        "unknown_requirement": "A required device does not exist.",
+        "follower_needs_leader": "A follower needs a leader.",
+        "unknown_leader": "The leader does not exist.",
+        "leader_is_mains": "A mains switch cannot be a leader.",
+        "only_followers_follow": "Only followers follow a device.",
+        "load_needs_kind": "A load needs a kind.",
         "mains_needs_policy": "A mains switch needs a policy.",
-        "cycle": "This creates a dependency loop."
+        "bad_after_overload": "Unknown after-overload action.",
+        "cycle": "The requirements form a loop."
       },
       "abort": {
-        "reconfigure_successful": "Device saved."
+        "reconfigure_successful": "Saved."
       }
     }
   },
   "selector": {
     "role": {
       "options": {
-        "load": "Managed load",
+        "load": "Load",
         "follower": "Follower",
         "mains": "Mains switch"
       }
     },
-    "controller": {
+    "kind": {
       "options": {
-        "comfort": "Comfort (rooms)",
-        "pool": "Pool",
-        "solar": "Solar (battery grid charge)"
+        "climate": "Climate (a room)",
+        "timed": "Timed (minimum run time per day)",
+        "thermal": "Thermal (heats to a target)"
       }
     },
     "mains_policy": {
@@ -179,16 +407,19 @@
         "while_allowed": "On while its dependents are allowed to run",
         "keep_on": "Switched on when needed, never cut"
       }
+    },
+    "after_overload": {
+      "options": {
+        "leave_off": "Leave off",
+        "restore": "Restore",
+        "restore_and_force_off": "Restore, then switch the dependents off if they resume"
+      }
     }
   },
   "issues": {
     "devices_invalid": {
       "title": "House energy devices are inconsistent",
-      "description": "Fix these under Settings > Devices & services > House energy: {errors}"
-    },
-    "registry_foreign": {
-      "title": "Load registry: entity ids still taken by the YAML",
-      "description": "The integration should own the load registry, but these entity ids still belong to the template sensors of packages/load_state.yaml, so they stay mirrored: {entities}. Remove those template blocks, reload the template entities, delete the entities' registry entries and reload this integration."
+      "description": "Fix the devices: {errors}"
     }
   }
 }

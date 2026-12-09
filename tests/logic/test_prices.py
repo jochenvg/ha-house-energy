@@ -54,8 +54,8 @@ def test_implausible_and_first_run():
 def test_next_interval_flip():
     now = datetime(2026, 12, 9, 7, 50)
     assert pr.next_interval_start(now) == datetime(2026, 12, 9, 8, 0)
-    assert pr.vazio_next(now, True, datetime(2026, 12, 9, 8, 0)) is False
-    assert pr.vazio_next(now, True, datetime(2026, 12, 9, 9, 0)) is True
-    assert pr.vazio_next(now, False, None) is False
+    assert pr.offpeak_next(now, True, datetime(2026, 12, 9, 8, 0)) is False
+    assert pr.offpeak_next(now, True, datetime(2026, 12, 9, 9, 0)) is True
+    assert pr.offpeak_next(now, False, None) is False
     assert pr.delivered_price(0.1, 0.81) == round(0.1 / 0.9, 4)
     assert pr.delivered_price(None, 0.9) is None

@@ -1,10 +1,8 @@
 from datetime import date
 
 import pytest
-from helpers import local
-from logic import solar
+from helpers import local, site
 from logic.solar import (
-    INV_EFF,
     PlanInputs,
     baseline_profile,
     candidate_socs,
@@ -18,6 +16,7 @@ from logic.solar import (
 )
 
 ETA = 0.95 ** 0.5
+INV_EFF = 0.97
 
 
 def test_simulate_exports_when_full_and_imports_at_reserve():
@@ -41,13 +40,13 @@ def test_candidate_socs():
 
 def test_charge_power_spreads_over_the_night(tz):
     # 22:00, 20 % -> 60 %: 2.83 kWh x 1.2 over 10 h = 340 W -> 400 W (the live plan of 2026-12-08)
-    w = charge_power_w(local(2026, 12, 8, 22), 60, 20, 20, 6.9, ETA, max_w=1000)
+    w = charge_power_w(local(2026, 12, 8, 22), 60, 20, 20, 6.9, ETA, 1000, 8, 22)
     assert w == 400
-    assert charge_power_w(local(2026, 12, 8, 22), 20, 30, 30, 6.9, ETA) is None
-    assert charge_power_w(local(2026, 12, 9, 7, 30), 100, 10, 10, 6.9, ETA, max_w=1000) == 1000  # clamped
-    assert charge_power_w(local(2026, 12, 8, 22), 22, 20, 20, 6.9, ETA) == 200  # floor
+    assert charge_power_w(local(2026, 12, 8, 22), 20, 30, 30, 6.9, ETA, 1000, 8, 22) is None
+    assert charge_power_w(local(2026, 12, 9, 7, 30), 100, 10, 10, 6.9, ETA, 1000, 8, 22) == 1000  # clamped
+    assert charge_power_w(local(2026, 12, 8, 22), 22, 20, 20, 6.9, ETA, 1000, 8, 22) == 200  # floor
     # in the day it plans from the SOC expected at 22:00 over the 10 h window
-    assert charge_power_w(local(2026, 12, 8, 15), 60, 90, 20, 6.9, ETA) == 400
+    assert charge_power_w(local(2026, 12, 8, 15), 60, 90, 20, 6.9, ETA, 1000, 8, 22) == 400
 
 
 def test_correction():
@@ -59,7 +58,7 @@ def test_correction():
 
 
 def test_pv_hourly_shape(tz):
-    pv = pv_hourly(date(2026, 12, 9), 20.0, tz)
+    pv = pv_hourly(date(2026, 12, 9), 20.0, tz, site(), INV_EFF)
     assert sum(pv) == pytest.approx(20.0 * INV_EFF)
     assert pv[0] == pv[23] == 0.0
     assert max(range(24), key=lambda h: pv[h]) in (12, 13)
@@ -67,13 +66,14 @@ def test_pv_hourly_shape(tz):
 
 def test_clear_sky_day_plausible(tz):
     # owner's plant made 28.9 kWh DC on 2026-12-08, about 1.2 x clear sky
-    assert 18 < clearsky_day_kwh(date(2026, 12, 8), tz) < 30
+    assert 18 < clearsky_day_kwh(date(2026, 12, 8), tz, site()) < 30
 
 
 def inputs(tz, fc, hour=23, soc=20.0, load_kw=0.6, **kw):
     return PlanInputs(now=local(2026, 12, 8, hour).timestamp(), tz=tz, load=[load_kw] * 24, soc=soc,
                       forecast_today_kwh=fc, forecast_tomorrow_kwh=fc, forecast_today_remaining_kwh=0.0,
-                      forecast_correction=1.0, **kw)
+                      forecast_correction=1.0, site=site(), capacity_kwh=6.9, max_power_kw=3.5, round_trip=0.95,
+                      price_offpeak=0.1099, price_peak=0.1899, price_surplus=0.06, **kw)
 
 
 def test_plan_charges_more_for_a_dark_day(tz):
@@ -117,11 +117,7 @@ def test_baseline_profile_subtracts_managed_loads_and_skips_negative(tz):
 
 
 def test_announcements_only_count_for_the_planned_day():
-    a = {"comfort_controller": {"forecast_day": "2026-12-09", "forecast_kwh": [1.0] * 24},
-         "pool_controller": {"forecast_day": "2026-12-08", "forecast_kwh": [5.0] * 24}}
+    a = {"comfort": {"forecast_day": "2026-12-09", "forecast_kwh": [1.0] * 24},
+         "schedule": {"forecast_day": "2026-12-08", "forecast_kwh": [5.0] * 24}}
     kwh, who = sum_announcements("2026-12-09", a)
-    assert sum(kwh) == 24 and who == ["comfort_controller 24.0 kWh"]
-
-
-def test_module_constants():
-    assert (solar.DAY_START_H, solar.DAY_END_H) == (8, 22)
+    assert sum(kwh) == 24 and who == ["comfort 24.0 kWh"]

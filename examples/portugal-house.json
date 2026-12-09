@@ -1,0 +1,227 @@
+{
+  "roles": {
+    "grid_power": "sensor.grid_shelly_energy_meter_power",
+    "grid_current": "sensor.grid_shelly_energy_meter_current",
+    "grid_voltage": "sensor.grid_shelly_energy_meter_voltage",
+    "grid_power_factor": "sensor.grid_shelly_energy_meter_power_factor",
+    "grid_apparent_power": "sensor.grid_shelly_energy_meter_apparent_power",
+    "inverter_power": "sensor.inverters_active_power",
+    "pv_power": "sensor.inverters_input_power",
+    "forecast_today": "sensor.energy_production_today",
+    "forecast_tomorrow": "sensor.energy_production_tomorrow",
+    "forecast_remaining": "sensor.energy_production_today_remaining",
+    "battery_power": "sensor.batteries_charge_discharge_power",
+    "battery_soc": "sensor.batteries_state_of_capacity",
+    "battery_capacity": "sensor.batteries_rated_capacity",
+    "battery_energy": "sensor.batteries_energy",
+    "battery_end_of_discharge": "number.batteries_end_of_discharge_soc",
+    "battery_max_discharge_power": "sensor.batteries_maximum_discharge_power",
+    "battery_total_charge": "sensor.batteries_total_charge",
+    "battery_total_discharge": "sensor.batteries_total_discharge",
+    "battery_tou_periods": "sensor.batteries_tou_charging_and_discharging_periods",
+    "battery_grid_charge_switch": "switch.batteries_charge_from_grid",
+    "battery_grid_charge_cutoff": "number.batteries_grid_charge_cutoff_soc",
+    "battery_grid_charge_power": "number.batteries_grid_charge_maximum_power",
+    "battery_forcible_state": "sensor.batteries_forcible_charge",
+    "battery_stop_charge": "button.batteries_stop_forcible_charge",
+    "offpeak_schedule": "schedule.tariff_vazio",
+    "house_load_power": "sensor.house_load",
+    "weather": "weather.home",
+    "outdoor_temperature": "sensor.lounge_lounge_1_ac_outdoor_temperature"
+  },
+  "params": {
+    "contracted_power_w": 6900,
+    "nominal_voltage": 230,
+    "day_start_hour": 8,
+    "day_end_hour": 22,
+    "battery_capacity_kwh": 6.9,
+    "battery_reserve_margin_pct": 5,
+    "pv_tilt": 22,
+    "pv_azimuth": 0,
+    "pv_array_factor": 6.14,
+    "pv_max_dc_w": 9000,
+    "pv_clear_max": 1.2,
+    "inverter_efficiency": 0.97,
+    "assumed_power_factor": 0.9,
+    "overload_enabled": true,
+    "overload_level1_cap_a": 30,
+    "overload_level2_a": 32,
+    "overload_reserve_occupied_w": 1900,
+    "overload_reserve_vacant_w": 900,
+    "overload_level1_delay_s": 15,
+    "overload_level2_delay_s": 5,
+    "overload_blind_shed_s": 300,
+    "overload_blind_clear_s": 300,
+    "overload_bar_s": 3600,
+    "overload_soc_on_margin": 6,
+    "overload_soc_off_margin": 5,
+    "grid_charge_shed_step": 6,
+    "grant_grace_s": 120,
+    "command_retry_s": 180,
+    "battery_setting_interval_s": 840,
+    "hysteresis_c": 0.5,
+    "cooling_rate_default": 0.009,
+    "comfort_avg_kw_per_room": 0.5,
+    "comfort_vacant_run_kw": 1.0,
+    "comfort_vacant_run_hours": 3,
+    "occupancy_label": "occupancy_source",
+    "occupied_hold_h": 24,
+    "emdata_enabled": true,
+    "emdata_host": "192.168.2.7",
+    "emdata_device_id": "shellypro3em-0cb815fd71a4",
+    "emdata_channels": "em1data:2=grid\nem1data:1=ac\nem1data:0=inverters",
+    "emdata_live_power": "grid=sensor.grid_shelly_energy_meter_power\nac=sensor.air_conditioner_shelly_energy_meter_power",
+    "database_logging": true
+  },
+  "devices": [
+    {
+      "key": "bedroom_4_ac_mains",
+      "name": "Bedroom 4 AC mains",
+      "role": "mains",
+      "entity": "switch.bedroom_4_ac_mains",
+      "mains_policy": "keep_on",
+      "after_overload": "restore_and_force_off",
+      "start_timeout_s": 300
+    },
+    {
+      "key": "pool_pump_mains",
+      "name": "Pool pump mains",
+      "role": "mains",
+      "entity": "switch.pool_pump_mains",
+      "mains_policy": "keep_on",
+      "after_overload": "leave_off"
+    },
+    {
+      "key": "pool_heat_pump_mains",
+      "name": "Pool heat pump mains",
+      "role": "mains",
+      "entity": "switch.pool_heat_pump_mains",
+      "mains_policy": "while_allowed",
+      "after_overload": "leave_off"
+    },
+    {
+      "key": "bedroom_1_ac",
+      "name": "Bedroom 1 AC",
+      "role": "load",
+      "kind": "climate",
+      "entity": "climate.bedroom_1_ac",
+      "power_w": 1460,
+      "temperature_sensors": [
+        "sensor.bedroom_1_temperature"
+      ],
+      "shed_step": 2,
+      "stop_timeout_s": 30,
+      "shared_power_sensor": "sensor.air_conditioner_shelly_energy_meter_power"
+    },
+    {
+      "key": "bedroom_2_ac",
+      "name": "Bedroom 2 AC",
+      "role": "load",
+      "kind": "climate",
+      "entity": "climate.bedroom_2_ac",
+      "power_w": 1400,
+      "temperature_sensors": [
+        "sensor.bedroom_2_temperature"
+      ],
+      "shed_step": 2,
+      "stop_timeout_s": 30,
+      "shared_power_sensor": "sensor.air_conditioner_shelly_energy_meter_power"
+    },
+    {
+      "key": "bedroom_3_ac",
+      "name": "Bedroom 3 AC",
+      "role": "load",
+      "kind": "climate",
+      "entity": "climate.bedroom_3_ac",
+      "power_w": 1210,
+      "temperature_sensors": [
+        "sensor.hallway_2_temperature"
+      ],
+      "shed_step": 3,
+      "stop_timeout_s": 30,
+      "power_sensor": "sensor.bedroom_3_ac_power"
+    },
+    {
+      "key": "bedroom_4_ac",
+      "name": "Bedroom 4 AC",
+      "role": "load",
+      "kind": "climate",
+      "entity": "climate.bedroom_4_ac",
+      "power_w": 1250,
+      "temperature_sensors": [
+        "sensor.hallway_2_temperature"
+      ],
+      "shed_step": 4,
+      "stop_timeout_s": 30,
+      "power_sensor": "sensor.bedroom_4_ac_mains_power",
+      "requires": [
+        "bedroom_4_ac_mains"
+      ]
+    },
+    {
+      "key": "lounge_1_ac",
+      "name": "Lounge AC",
+      "role": "load",
+      "kind": "climate",
+      "entity": "climate.lounge_1_ac",
+      "power_w": 2020,
+      "temperature_sensors": [
+        "sensor.lounge_1_front_temperature",
+        "sensor.lounge_1_back_temperature"
+      ],
+      "shed_step": 5,
+      "stop_timeout_s": 30,
+      "shared_power_sensor": "sensor.air_conditioner_shelly_energy_meter_power"
+    },
+    {
+      "key": "pool_pump",
+      "name": "Pool pump",
+      "role": "load",
+      "kind": "timed",
+      "entity": "switch.back_garden_pool_pump_power",
+      "power_w": 790,
+      "typical_w": 145,
+      "power_sensor": "sensor.pool_pump_power",
+      "requires": [
+        "pool_pump_mains"
+      ],
+      "ready_after_s": 120,
+      "start_timeout_s": 300,
+      "stop_timeout_s": 30,
+      "shed_step": 7,
+      "presets": {
+        "select.back_garden_pool_pump_mode": "manual_inverter",
+        "number.back_garden_pool_pump_speed_setpoint": 50
+      }
+    },
+    {
+      "key": "pool_ph_orp",
+      "name": "Pool pH/ORP",
+      "role": "follower",
+      "entity": "switch.pool_ph_orp",
+      "follows": "pool_pump"
+    },
+    {
+      "key": "pool_heat_pump",
+      "name": "Pool heat pump",
+      "role": "load",
+      "kind": "thermal",
+      "entity": "climate.pool_heat_pump",
+      "power_w": 1800,
+      "typical_w": 1200,
+      "power_sensor": "sensor.pool_heat_pump_mains_power",
+      "requires": [
+        "pool_pump",
+        "pool_heat_pump_mains"
+      ],
+      "temperature_sensors": [
+        "sensor.pool_temperature"
+      ],
+      "stop_sensor": "sensor.pool_heat_pump_mains_power",
+      "stop_below_w": 1,
+      "stop_timeout_s": 600,
+      "start_timeout_s": 300,
+      "shed_step": 1
+    }
+  ]
+}

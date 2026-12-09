@@ -12,6 +12,7 @@ from logic.emdata import (
     records_of_event,
 )
 
+CHANNELS = {"em1data:2": "grid", "em1data:1": "ac", "em1data:0": "inverters"}
 T0 = 1_796_774_400  # a quarter-hour boundary
 GRID = "em1data:2"
 N = len(EMDATA_KEYS["em1data"])
@@ -57,7 +58,7 @@ def test_group_source_names_the_members_on():
 
 
 def test_interval_closes_complete_with_the_exact_net():
-    a = IntervalAccounting()
+    a = IntervalAccounting(channels=CHANNELS)
     for m in range(15):
         a.on_record(GRID, T0 + m * 60, 60, rec(10, 2), now=T0 + m * 60 + 66)
     changed, _ = a.tick(T0 + 900 + 6)
@@ -69,7 +70,7 @@ def test_interval_closes_complete_with_the_exact_net():
 
 
 def test_current_interval_bridges_the_unreported_minutes():
-    a = IntervalAccounting()
+    a = IntervalAccounting(channels=CHANNELS)
     a.on_record(GRID, T0, 60, rec(5), now=T0 + 66)
     value, attrs = a.current(GRID, T0 + 150, live_power=1200.0)  # minute 0 exact, 90 s bridged at 1200 W
     assert attrs["exact_wh"] == 5 and attrs["bridged_wh"] == pytest.approx(30)
@@ -81,7 +82,7 @@ def test_current_interval_bridges_the_unreported_minutes():
 
 
 def test_incomplete_interval_waits_then_late_minute_recloses():
-    a = IntervalAccounting()
+    a = IntervalAccounting(channels=CHANNELS)
     for m in range(14):  # the last minute is missing
         a.on_record(GRID, T0 + m * 60, 60, rec(10), now=T0 + m * 60 + 66)
     assert a.tick(T0 + 900 + 5)[0] == []  # waits for the last minute
@@ -94,7 +95,7 @@ def test_incomplete_interval_waits_then_late_minute_recloses():
 
 
 def test_replay_asks_twice_per_missing_minute_and_history_is_bounded():
-    a = IntervalAccounting()
+    a = IntervalAccounting(channels=CHANNELS)
     now = T0 + 200
     assert a.tick(now)[1] is True
     assert a.tick(now)[1] is True

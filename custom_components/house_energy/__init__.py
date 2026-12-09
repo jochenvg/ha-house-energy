@@ -1,95 +1,107 @@
-"""House energy: energy balance, supply stack, allocator and controllers for the Portugal house, and the grid meter's EMData.
+"""House energy: an energy manager for a house with solar, a battery and controllable loads.
 
-The allocator and controllers run NEXT TO pyscript (shadow): they read the same inputs, decide the same way and publish
-their own sensors (sensor.house_energy_*), but never act. The EMData ingest (options) owns the WebSocket connection to the
-Shelly Pro 3EM, the quarter-hour net sensors and the database logging. Devices are config sub-entries (with their
-dependencies); day-to-day settings are switch/number/select entities stored by the integration. See README.md.
+Everything that describes an installation comes from the config entry: roles (which entity is the grid power, the battery
+state of charge, ...), parameters (contracted power, PV array, delays, ...) and devices (config sub-entries: the loads,
+followers and mains switches the integration may switch). See docs/DESIGN.md.
 """
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.start import async_at_started
 
-from .const import OPT_DSN, SIGNAL_SETTINGS
+from .const import SUBENTRY_TYPE
 from .engine import Engine
-from .seed import async_seed, devices_of
+from .logic.devices import Device
 from .services import async_setup_services
 
+_LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.SELECT]
 
 type HouseEnergyConfigEntry = ConfigEntry[Engine]
 
 
+def devices_of(entry: ConfigEntry) -> dict[str, Device]:
+    """The user's devices (sub-entries) by key."""
+    out = {}
+    for s in entry.subentries.values():
+        if s.subentry_type == SUBENTRY_TYPE:
+            key = s.data.get("key") or s.unique_id or s.subentry_id
+            out[key] = Device.from_data(key, s.data)
+    return out
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
-    engine = Engine(hass, dict(entry.options), entry.data.get(OPT_DSN))
-    await engine.settings.async_load()
-    await engine.registry.async_load()
-    await engine.house.async_load()
+    engine = Engine(hass, entry)
     engine.set_devices(devices_of(entry))
+    await engine.settings.async_load()
+    await engine.loads.async_load(list(engine.devices))
+    await engine.house.async_load()
     entry.runtime_data = engine
     async_setup_services(hass)
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
+
+    @callback
+    def renamed(event: Event) -> None:
+        _renamed(hass, entry, event)
+
+    entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, renamed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    async def _start() -> None:
-        if engine.own_settings:  # the cutover (once: a fresh import from the helpers), then keep them in step
-            await engine.settings.async_take_over()
-            engine.settings.start_sync()
-            async_dispatcher_send(hass, SIGNAL_SETTINGS)
+    async def _start(_hass: HomeAssistant | None = None) -> None:
         engine.start(entry)
-        # once Home Assistant runs, the YAML helpers have their states: import them (first time only) and add the house's
-        # devices when there are none yet
-        if engine.settings.needs_import:
-            await engine.settings.async_import()
-            async_dispatcher_send(hass, SIGNAL_SETTINGS)
-        engine.seeding = True  # the devices are added one by one: do not check (and warn about) a partial set
-        try:
-            async_seed(hass, entry)
-        finally:
-            engine.seeding = False
-        engine.set_devices(devices_of(entry))
 
     if hass.state is CoreState.running:
         await _start()
-    else:  # wait for the source integrations (Huawei, Shelly, pyscript) so the first decision is not made on missing inputs
-        async def _started(_hass: HomeAssistant) -> None:
-            await _start()
-
-        entry.async_on_unload(async_at_started(hass, _started))  # its unsubscribe is safe after it fired
+    else:  # wait for the source integrations so the first decision is not made on missing inputs
+        entry.async_on_unload(async_at_started(hass, _start))
     entry.async_on_unload(engine.stop)
     return True
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """1.1 -> 1.2: move the database connection string out of the options (read back by tools) into the entry data."""
-    if entry.version > 1:
-        return False
-    if entry.minor_version < 2:
-        options = dict(entry.options)
-        dsn = options.pop(OPT_DSN, None)
-        data = {**entry.data, **({OPT_DSN: dsn} if dsn else {})}
-        hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=2)
-    return True
-
-
 async def _entry_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> None:
-    """Options changed: reload. Only the devices (sub-entries) or data changed: take the new devices, no reload."""
-    engine = entry.runtime_data
-    if dict(entry.options) != engine.options or entry.data.get(OPT_DSN) != engine.dsn:
-        await hass.config_entries.async_reload(entry.entry_id)
-    elif not engine.seeding:
-        engine.set_devices(devices_of(entry))
+    """Options or devices changed: reload (timers, entities and the devices are rebuilt)."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    await entry.runtime_data.settings.async_flush()
-    await entry.runtime_data.registry.async_flush()
-    await entry.runtime_data.house.async_flush()
-    if ok and entry.runtime_data.emdata is not None:
-        await entry.runtime_data.emdata.async_close()
+    if ok:
+        await entry.runtime_data.async_flush()
     return ok
+
+
+def replace_entity(data: Any, old: str, new: str) -> Any:
+    """`data` with the entity id `old` replaced by `new` wherever it stands (values and dictionary keys)."""
+    if isinstance(data, str):
+        return new if data == old else data
+    if isinstance(data, list):
+        return [replace_entity(x, old, new) for x in data]
+    if isinstance(data, tuple):
+        return tuple(replace_entity(x, old, new) for x in data)
+    if isinstance(data, dict):
+        return {replace_entity(k, old, new): replace_entity(v, old, new) for k, v in data.items()}
+    return data
+
+
+def _renamed(hass: HomeAssistant, entry: HouseEnergyConfigEntry, event: Event) -> None:
+    """An entity was renamed: every role and device that pointed at it follows."""
+    old, new = event.data.get("old_entity_id"), event.data.get("entity_id")
+    if event.data.get("action") != "update" or not old or old == new:
+        return
+    options = replace_entity(dict(entry.options), old, new)
+    subs = [(s, replace_entity(dict(s.data), old, new)) for s in entry.subentries.values()
+            if replace_entity(dict(s.data), old, new) != dict(s.data)]
+    if options == dict(entry.options) and not subs:
+        return
+    _LOGGER.info("Entity %s renamed %s: the configuration follows", old, new)
+    for s, data in subs:
+        hass.config_entries.async_update_subentry(entry, s, data=data)
+    if options != dict(entry.options):
+        hass.config_entries.async_update_entry(entry, options=options)

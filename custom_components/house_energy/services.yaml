@@ -1,43 +1,28 @@
-load_state_set:
-  fields:
-    key: {required: true, selector: {text: {}}}
-    patch: {required: true, selector: {object: {}}}
-load_start:
+start_load:
   fields:
     key: {required: true, selector: {text: {}}}
     by: {required: true, selector: {text: {}}}
     reason: {selector: {text: {}}}
-    register: {selector: {boolean: {}}}
-load_start_climate:
-  fields:
-    key: {required: true, selector: {text: {}}}
-    by: {required: true, selector: {text: {}}}
-    hvac_mode: {required: true, selector: {text: {}}}
-    temperature: {selector: {number: {min: 5, max: 35, step: 0.5}}}
+    hvac_mode: {selector: {text: {}}}
+    temperature: {selector: {number: {min: 5, max: 45, step: 0.5}}}
     fan_mode: {selector: {text: {}}}
-    reason: {selector: {text: {}}}
     check_budget: {selector: {boolean: {}}}
-load_stop_climate:
+stop_load:
   fields:
     key: {required: true, selector: {text: {}}}
     by: {required: true, selector: {text: {}}}
     reason: {selector: {text: {}}}
     force: {selector: {boolean: {}}}
-pool_pump_start:
+clear_bar:
   fields:
-    reason: {selector: {text: {}}}
-pool_pump_stop:
-  fields:
-    reason: {selector: {text: {}}}
-pool_heat_start:
-  fields:
-    target: {selector: {number: {min: 15, max: 35, step: 0.5}}}
-    reason: {selector: {text: {}}}
-pool_heat_stop:
-  fields:
-    reason: {selector: {text: {}}}
+    key: {required: true, selector: {text: {}}}
+    bar: {required: true, selector: {text: {}}}
 house_seed:
   fields:
     cost: {selector: {object: {}}}
     last_activity: {selector: {text: {}}}
     last_activity_entity: {selector: {text: {}}}
+export_config:
+import_config:
+  fields:
+    config: {required: true, selector: {object: {}}}

@@ -1,8 +1,8 @@
-"""Solar controller: overnight grid-charge sizing (pyscript: apps/solar.py; PLAN.md "SOLAR CONTROLLER").
+"""Solar controller: overnight grid-charge sizing.
 
-The coming battery day (08:00-22:00 local after the next charge window) is simulated hour by hour for each candidate
-08:00 SOC; the cheapest wins. Cost = grid charge at the vazio price / eta + imports at the fora vazio price - exports at
-the surplus price - leftover at 22:00 valued at its vazio replacement cost.
+The coming battery day (day_start to day_end local, after the next charge window) is simulated hour by hour for each candidate
+08:00 SOC; the cheapest wins. Cost = grid charge at the off-peak price / eta + imports at the peak price - exports at
+the surplus price - leftover at day end valued at its off-peak replacement cost.
 """
 
 from __future__ import annotations
@@ -11,37 +11,33 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 
-from .pvmodel import PLANT, Site, expected_wh
+from .pvmodel import Site, expected_wh
 
-DAY_START_H, DAY_END_H = 8, 22  # TOU discharge window (local)
-INV_EFF = 0.97
-CLEAR_MAX = 1.2  # the plant has reached 1.2 x the clear-sky model on clear December days
 STEP = 5  # % between candidate SOCs
-RESERVE_MARGIN = 5  # % above end-of-discharge
 
 
 def local_at(day: date, hour: int, tz: tzinfo) -> datetime:
     return datetime(day.year, day.month, day.day, hour, tzinfo=tz)
 
 
-def battery_day(local: datetime) -> date:
-    """The next battery day: today before 08:00, otherwise tomorrow."""
-    return local.date() if local.hour < DAY_START_H else (local + timedelta(days=1)).date()
+def battery_day(local: datetime, day_start: int) -> date:
+    """The next battery day: today before the day start hour, otherwise tomorrow."""
+    return local.date() if local.hour < day_start else (local + timedelta(days=1)).date()
 
 
-def clearsky_day_kwh(day: date, tz: tzinfo, site: Site = PLANT) -> float:
+def clearsky_day_kwh(day: date, tz: tzinfo, site: Site) -> float:
     t0 = local_at(day, 0, tz).timestamp()
     return expected_wh(t0, t0 + 86400, 1.0, site) / 1000
 
 
-def pv_hourly(day: date, day_total_dc_kwh: float, tz: tzinfo, site: Site = PLANT) -> list[float]:
+def pv_hourly(day: date, day_total_dc_kwh: float, tz: tzinfo, site: Site, inv_eff: float) -> list[float]:
     """AC kWh per local hour 0-23 for `day`: the clear-sky shape scaled to day_total_dc_kwh."""
     t0 = local_at(day, 0, tz).timestamp()
     shape = [expected_wh(t0 + h * 3600, t0 + (h + 1) * 3600, 1.0, site) / 1000 for h in range(24)]
     total = sum(shape)
     if total <= 0:
         return [0.0] * 24
-    return [x * day_total_dc_kwh / total * INV_EFF for x in shape]
+    return [x * day_total_dc_kwh / total * inv_eff for x in shape]
 
 
 def simulate(e0: float, hours: Sequence[int], pv: Sequence[float], load: Sequence[float], cap: float, reserve: float,
@@ -80,21 +76,26 @@ class PlanInputs:
     tz: tzinfo
     load: Sequence[float]  # kWh per local hour 0-23
     soc: float | None  # %
-    capacity_kwh: float = 6.9
+    site: Site
+    capacity_kwh: float = 5.0
     eod_soc: float = 5.0
-    max_power_kw: float = 3.5
-    round_trip: float = 0.95
-    price_vazio: float = 0.1099
-    price_fora_vazio: float = 0.1899
-    price_surplus: float = 0.06
+    max_power_kw: float = 3.0
+    round_trip: float = 0.9
+    price_offpeak: float = 0.1
+    price_peak: float = 0.2
+    price_surplus: float = 0.05
     pv_confidence: float = 0.8
     forecast_correction: float = 1.0
-    forecast_today_kwh: float | None = None  # Forecast.Solar day totals (DC)
+    forecast_today_kwh: float | None = None  # forecast integration's day totals (DC)
     forecast_tomorrow_kwh: float | None = None
     forecast_today_remaining_kwh: float | None = None
     min_target: float = 20
     max_target: float = 100
-    site: Site = PLANT
+    day_start: int = 8  # the discharge window (local hours)
+    day_end: int = 22
+    inverter_eff: float = 0.97
+    clear_max: float = 1.2  # the plant's best output as a multiple of the clear-sky model
+    reserve_margin: float = 5.0  # % above end-of-discharge
 
 
 def plan(p: PlanInputs) -> tuple[float | None, dict]:
@@ -104,34 +105,34 @@ def plan(p: PlanInputs) -> tuple[float | None, dict]:
     eta = p.round_trip ** 0.5
     if p.soc is None:
         return None, {"error": "battery SOC unavailable"}
-    reserve = (p.eod_soc + RESERVE_MARGIN) / 100 * cap
-    day = battery_day(local)
+    reserve = (p.eod_soc + p.reserve_margin) / 100 * cap
+    day = battery_day(local, p.day_start)
     fs = p.forecast_today_kwh if day == local.date() else p.forecast_tomorrow_kwh
     pv_day_cs = clearsky_day_kwh(day, p.tz, p.site)
-    pv_total = min(pv_day_cs * CLEAR_MAX, (fs or 0) * p.forecast_correction) * p.pv_confidence
-    pv = pv_hourly(day, pv_total, p.tz, p.site)
+    pv_total = min(pv_day_cs * p.clear_max, (fs or 0) * p.forecast_correction) * p.pv_confidence
+    pv = pv_hourly(day, pv_total, p.tz, p.site, p.inverter_eff)
     # SOC expected at the start of the charge window tonight (simulate the rest of today's discharge window)
     e_now = p.soc / 100 * cap
-    if DAY_START_H <= local.hour < DAY_END_H:
-        pv_today = pv_hourly(local.date(), pv_day_cs * CLEAR_MAX * p.pv_confidence, p.tz, p.site)
-        rest = list(range(local.hour + 1, DAY_END_H))
+    if p.day_start <= local.hour < p.day_end:
+        pv_today = pv_hourly(local.date(), pv_day_cs * p.clear_max * p.pv_confidence, p.tz, p.site, p.inverter_eff)
+        rest = list(range(local.hour + 1, p.day_end))
         if p.forecast_today_remaining_kwh is not None:
             tot = sum(pv_today[h] for h in rest)
-            scale = min(1.0, (p.forecast_today_remaining_kwh * p.forecast_correction * p.pv_confidence * INV_EFF) / tot) \
+            scale = min(1.0, (p.forecast_today_remaining_kwh * p.forecast_correction * p.pv_confidence * p.inverter_eff) / tot) \
                 if tot > 0 else 0
             pv_today = [x * scale for x in pv_today]
         e22, _, _, _ = simulate(e_now, rest, pv_today, p.load, cap, reserve, p.max_power_kw, eta)
     else:
         e22 = e_now  # the battery does not discharge in the charge window
     soc22 = e22 / cap * 100
-    hours = list(range(DAY_START_H, DAY_END_H))
+    hours = list(range(p.day_start, p.day_end))
     cands = []
     for s in candidate_socs(max(p.min_target, soc22), p.max_target):
         e0 = s / 100 * cap
-        charge_cost = max(e0 - e22, 0.0) / eta * p.price_vazio
+        charge_cost = max(e0 - e22, 0.0) / eta * p.price_offpeak
         e_end, imp, exp, rows = simulate(e0, hours, pv, p.load, cap, reserve, p.max_power_kw, eta)
-        leftover_value = max(e_end - reserve, 0.0) / eta * p.price_vazio
-        cost = charge_cost + imp * p.price_fora_vazio - exp * p.price_surplus - leftover_value
+        leftover_value = max(e_end - reserve, 0.0) / eta * p.price_offpeak
+        cost = charge_cost + imp * p.price_peak - exp * p.price_surplus - leftover_value
         cands.append({"soc": round(s, 1), "cost": round(cost, 3), "grid_charge_kwh": round(max(e0 - e22, 0.0) / eta, 2),
                       "imports_kwh": round(imp, 2), "exports_kwh": round(exp, 2), "rows": rows})
     if not cands:  # soc22 already above the maximum target
@@ -153,25 +154,25 @@ def plan(p: PlanInputs) -> tuple[float | None, dict]:
 
 
 def charge_power_w(local: datetime, target: float, soc_now: float, soc22: float, cap_kwh: float, eta: float,
-                   max_w: float = 1000) -> int | None:
-    """Grid-charge power to finish by 08:00 with a 20 % margin, rounded up to 100 W, between 200 W and max_w;
+                   max_w: float, day_start: int, day_end: int, min_w: float = 200) -> int | None:
+    """Grid-charge power to finish by the day start with a 20 % margin, rounded up to 100 W, between min_w and max_w;
     None when nothing is to be charged."""
-    in_window = local.hour >= DAY_END_H or local.hour < DAY_START_H
+    in_window = local.hour >= day_end or local.hour < day_start
     if in_window:
-        end = local.replace(hour=DAY_START_H, minute=0, second=0, microsecond=0)
-        if local.hour >= DAY_END_H:
+        end = local.replace(hour=day_start, minute=0, second=0, microsecond=0)
+        if local.hour >= day_end:
             end = end + timedelta(days=1)
         hours = max((end - local).total_seconds() / 3600, 0.25)
         start_soc = soc_now
     else:
-        hours = 24 - DAY_END_H + DAY_START_H
+        hours = 24 - day_end + day_start
         start_soc = soc22
     need_kwh = max(target - start_soc, 0.0) / 100 * cap_kwh / eta
     if need_kwh <= 0:
         return None
     w = need_kwh * 1.2 / hours * 1000
     w = int(-(-w // 100) * 100)
-    return max(200, min(int(max_w), w))
+    return int(max(min_w, min(max_w, w)))
 
 
 def updated_correction(old: float, actual_kwh: float, forecast_kwh: float | None) -> float | None:

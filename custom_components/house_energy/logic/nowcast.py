@@ -1,4 +1,4 @@
-"""PV nowcast for the current and the next quarter-hour (pyscript: apps/pv_nowcast.py; PLAN.md "Energy budget").
+"""PV nowcast for the current and the next quarter-hour .
 
 Persistence of the current CLEARNESS, not of the raw power: clearness = measured PV power (5-minute window of the DC input
 of both inverters) / modelled clear-sky plant power over the same samples. The expected energy of an interval is the
@@ -11,17 +11,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import INTERVAL
-from .pvmodel import PLANT, Site, clearsky_w, expected_wh
+from .pvmodel import Site, clearsky_w, expected_wh
 
 SMOOTH_S = 300
-VALID_CLEARSKY_W = 800.0  # clearness is only measured when the model says the sun is high enough
+VALID_FRACTION = 0.09  # clearness is only measured when the model gives at least this share of the plant's DC limit
 CLEARNESS_MAX = 1.3
 CLEARNESS_KEEP_S = 3 * 3600
 
 
 @dataclass
 class Nowcast:
-    site: Site = PLANT
+    site: Site
     samples: list[tuple[float, float, float]] = field(default_factory=list)  # (t, measured W, clear-sky W)
     clearness: float | None = None
     clearness_at: float | None = None
@@ -34,7 +34,7 @@ class Nowcast:
         smoothed = sum(x[1] for x in s) / len(s) if s else None
         # measured / clear-sky over the SAME samples, so a ramp does not bias it
         sum_cs = sum(x[2] for x in s)
-        valid = bool(s) and sum_cs / len(s) >= VALID_CLEARSKY_W
+        valid = bool(s) and sum_cs / len(s) >= VALID_FRACTION * self.site.cap_w
         if valid:
             self.clearness = min(sum(x[1] for x in s) / sum_cs, CLEARNESS_MAX)
             self.clearness_at = t

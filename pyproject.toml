@@ -1,7 +1,7 @@
 [project]
 name = "house-energy"
-version = "0.1.0"
-description = "Energy allocation and load controllers for the Portugal house (Home Assistant), as a plain Python library"
+version = "1.0.0"
+description = "House energy: an energy manager for a house with solar, a battery and controllable loads (Home Assistant integration)"
 requires-python = ">=3.14"
 dependencies = []
 
@@ -14,7 +14,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 135
 target-version = "py313"
-extend-exclude = ["ha/pyscript"]  # pyscript dialect (pyscript_compile, hass, task_unique): not plain Python
+
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

@@ -1,14 +1,16 @@
 """The house's devices and the dependencies between them (config sub-entries), free of Home Assistant.
 
 Roles:
-- ``load``: a managed load. A controller asks the allocator for energy for it (ACs, pool pump, pool heat pump, battery
-  grid charge).
-- ``follower``: runs exactly while its leader runs (pH/ORP follows the pool pump). It has exactly one leader.
-- ``mains``: a supply switch for other devices (pool pump mains, heat pump mains, bedroom 4 AC mains).
+- ``load``: a managed load. A controller asks the allocator for energy for it. Its ``kind`` says which controller:
+  ``climate`` (a room kept between a heat and a cool target), ``timed`` (must run a minimum time per day, e.g. a pump),
+  ``thermal`` (heats to a target from a temperature sensor, e.g. a heat pump). The kind ``grid_charge`` is the implicit
+  load of the battery's grid-charge permission.
+- ``follower``: runs exactly while its leader runs. It has exactly one leader.
+- ``mains``: a supply switch for other devices.
 
 A device ``requires`` other devices: they must be on before it starts, and it must stop when one of them goes off. A
-requirement counts as ready once it has run for its ``ready_after_s`` (the pool pump: 120 s, so the flow is established
-before the heat pump starts) and the device itself is available (a pump behind a mains comes online after the mains
+requirement counts as ready once it has run for its ``ready_after_s`` (a pump: so the flow is established
+before a heat pump starts) and the device itself is available (a pump behind a mains comes online after the mains
 switches on: ``start_timeout_s``).
 
 Start order: requirements first (recursively), then the device, then its followers. Stop order: the reverse: everything
@@ -22,26 +24,29 @@ from dataclasses import dataclass, field
 from typing import Any
 
 ROLES = ("load", "follower", "mains")
-CONTROLLERS = ("comfort", "pool", "solar")
+KINDS = ("climate", "timed", "thermal")  # the kinds a user can configure
+GRID_CHARGE = "grid_charge"  # the implicit load of the battery's grid-charge permission
 # mains policies: on only while a dependent runs | on while its dependents are allowed to run (it powers more than the
-# load: the heat pump mains feeds the pool temperature sensor) | switched on when needed, never cut by us
+# load, e.g. a sensor) | switched on when needed, never cut by us
 MAINS_POLICIES = ("with_dependents", "while_allowed", "keep_on")
+# after an overload release: leave a cut mains off | restore it | restore it and switch the dependents off if they resume
+AFTER_OVERLOAD = ("leave_off", "restore", "restore_and_force_off")
 
 
 @dataclass(frozen=True)
 class Device:
     id: str
     name: str
-    key: str  # stable short name (bedroom_1_ac, pool_pump): the load key the allocator and pyscript use
+    key: str  # stable slug of the name; what `requires` and `follows` hold
     role: str
     entity: str
-    controller: str | None = None  # loads: the controller that asks for energy for it
-    priority: int = 5  # loads: 1..10, higher wins in a shortage
-    power_w: float = 0.0  # peak draw, for the allocator
+    kind: str | None = None  # loads: climate | timed | thermal (grid_charge for the implicit load)
+    power_w: float = 0.0  # peak draw, for the allocator and the power budget
+    typical_w: float = 0.0  # typical running draw, for planning the day (0: use power_w)
     power_sensor: str | None = None  # its own power reading
     shared_power_sensor: str | None = None  # a meter it shares with other devices (the AC Shelly)
-    temperature_sensors: tuple[str, ...] = ()  # comfort loads: the room temperature (averaged)
-    setpoint_offset: float = 0.0  # comfort loads: added to the target to get the AC setpoint
+    temperature_sensors: tuple[str, ...] = ()  # climate / thermal loads: the temperature (averaged)
+    shed_step: int = 5  # overload protection sheds the lowest step first; loads with the same step are shed together
     requires: tuple[str, ...] = ()
     follows: str | None = None  # followers: the leader
     ready_after_s: int = 0  # dependents may start once this device has run this long
@@ -51,24 +56,32 @@ class Device:
     stop_below_w: float = 1.0
     stop_timeout_s: int = 30
     mains_policy: str | None = None  # mains only
-    force_off_after_restore: bool = False  # mains only: after a restore, switch dependents off if they resume
+    after_overload: str = "leave_off"  # mains only
+
+    @property
+    def peak_w(self) -> float:
+        return self.power_w
+
+    @property
+    def run_w(self) -> float:
+        return self.typical_w or self.power_w
 
     @classmethod
     def from_data(cls, device_id: str, data: Mapping[str, Any]) -> Device:
         names = cls.__dataclass_fields__
         kw = {k: v for k, v in data.items() if k in names and k != "id"}
-        kw.setdefault("key", device_id)
+        kw["key"] = device_id
         kw.setdefault("name", kw["key"])
         for k in ("requires", "temperature_sensors"):
             if k in kw:
                 kw[k] = tuple(kw[k] or ())
-        for k in ("controller", "follows", "power_sensor", "shared_power_sensor", "stop_sensor", "mains_policy"):
+        for k in ("kind", "follows", "power_sensor", "shared_power_sensor", "stop_sensor", "mains_policy"):
             if k in kw and not kw[k]:
                 kw[k] = None
-        for k in ("priority", "ready_after_s", "start_timeout_s", "stop_timeout_s"):
+        for k in ("shed_step", "ready_after_s", "start_timeout_s", "stop_timeout_s"):
             if k in kw and kw[k] is not None:
                 kw[k] = int(kw[k])
-        for k in ("power_w", "stop_below_w", "setpoint_offset"):
+        for k in ("power_w", "typical_w", "stop_below_w"):
             if k in kw and kw[k] is not None:
                 kw[k] = float(kw[k])
         kw["presets"] = dict(kw.get("presets") or {})
@@ -102,10 +115,12 @@ def validate(devices: Mapping[str, Device]) -> list[tuple[str, str]]:
                 errors.append((d.id, "leader_is_mains"))
         elif d.follows:
             errors.append((d.id, "only_followers_follow"))
-        if d.role == "load" and d.controller not in CONTROLLERS:
-            errors.append((d.id, "load_needs_controller"))
+        if d.role == "load" and d.kind not in KINDS and d.kind != GRID_CHARGE:
+            errors.append((d.id, "load_needs_kind"))
         if d.role == "mains" and d.mains_policy not in MAINS_POLICIES:
             errors.append((d.id, "mains_needs_policy"))
+        if d.role == "mains" and d.after_overload not in AFTER_OVERLOAD:
+            errors.append((d.id, "bad_after_overload"))
     cyc = cycle(devices)
     if cyc:
         errors.append((cyc[0], "cycle"))
@@ -218,7 +233,7 @@ def describe(devices: Mapping[str, Device], errors: Sequence[tuple[str, str]] = 
     for i, d in sorted(devices.items(), key=lambda x: x[1].name):
         entry: dict[str, Any] = {"role": d.role, "entity": d.entity}
         if d.role == "load":
-            entry["controller"] = d.controller
+            entry["kind"] = d.kind
         if d.role == "mains":
             entry["policy"] = d.mains_policy
         if d.requires:

@@ -1,9 +1,9 @@
-"""Energy prices and the battery cost model (formerly packages/energy_prices.yaml). All prices EUR/kWh before VAT.
+"""Energy prices and the battery cost model. All prices in currency/kWh.
 
-Grid price now: vazio / fora vazio from schedule.tariff_vazio. Next interval: the same, flipped when the schedule's
+Grid price now: off-peak / peak from the tariff schedule. Next interval: the same, flipped when the schedule's
 next_event falls at or before the start of the next quarter-hour.
 
-Battery cost model, once per finished quarter-hour (a new interval_start on sensor.grid_interval_last_net_wh):
+Battery cost model, once per finished quarter-hour:
   charge / discharge of the interval = delta of the battery's total charge / discharge counters (kWh, AC side)
   grid part = min(charge, gross import of the interval) at the tariff in force at the previous update; the rest is solar,
   priced at the surplus price (the sale it replaced)
@@ -34,9 +34,9 @@ def next_interval_start(now: datetime) -> datetime:
     return now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + timedelta(minutes=15)
 
 
-def vazio_next(now: datetime, vazio_now: bool, next_event: datetime | None) -> bool:
+def offpeak_next(now: datetime, offpeak_now: bool, next_event: datetime | None) -> bool:
     flips = next_event is not None and next_event <= next_interval_start(now)
-    return vazio_now != flips
+    return offpeak_now != flips
 
 
 def battery_cost_update(prev: dict, *, now: datetime, rte: float, p_surplus: float, p_seed: float, p_now: float,
