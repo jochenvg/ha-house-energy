@@ -18,9 +18,10 @@ automatic migration. The author's installation as data is `examples/portugal-hou
    file.
 5. **Restore the learned state**: `house_energy.house_seed` with the cost model and the last activity; set the settings back
    (numbers, switches and selects) from the backup.
-6. **Rename the new entities** to the ids the dashboards use (or update the dashboards): the integration never refers to its
+6. **Adopt what is running**: loads that run at the time of the move have no owner; `house_energy.adopt_load` (key, by = the controller name `comfort` / `schedule`) hands each to its controller, so it is stopped again when its grant ends. Otherwise it counts as unknown and is left alone.
+7. **Rename the new entities** to the ids the dashboards use (or update the dashboards): the integration never refers to its
    own entity ids.
-7. **Watch**: with the master *Command devices* setting off, everything is decided and shown but nothing is commanded. Switch
+8. **Watch**: with the master *Command devices* setting off, everything is decided and shown but nothing is commanded. Switch
    it on when the grants and requests look right. Overload protection is a parameter (`overload_enabled`); it never acts
    while it is off.
-8. **Fallback**: reinstall 0.6.1 from git (`a9e0c94`), restore the YAML packages from `ea20da2`, and the old entry.
+9. **Fallback**: reinstall 0.6.1 from git (`a9e0c94`), restore the YAML packages from `ea20da2`, and the old entry.

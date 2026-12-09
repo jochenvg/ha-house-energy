@@ -13,6 +13,11 @@ stop_load:
     by: {required: true, selector: {text: {}}}
     reason: {selector: {text: {}}}
     force: {selector: {boolean: {}}}
+adopt_load:
+  fields:
+    key: {required: true, selector: {text: {}}}
+    by: {required: true, selector: {text: {}}}
+    reason: {selector: {text: {}}}
 clear_bar:
   fields:
     key: {required: true, selector: {text: {}}}

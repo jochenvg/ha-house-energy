@@ -41,6 +41,7 @@ from .settings import SettingsStore
 _LOGGER = logging.getLogger(__name__)
 
 # the balance's four sources -> the roles that supply them
+REGISTERED_S = 120  # a start registered this recently keeps its owner when the load switches on
 BALANCE_ROLES = {"grid": "grid_power", "inv_ac": "inverter_power", "pv": "pv_power", "bat": "battery_power"}
 
 
@@ -280,6 +281,9 @@ class Engine:
         ]
         if sources:
             self._unsub.append(async_track_state_change_event(self.hass, sources, self._source_changed))
+        controls = [d.entity for k, d in self.devices.items() if d.role == "load" and k != c.GRID_CHARGE_KEY]
+        if controls:
+            self._unsub.append(async_track_state_change_event(self.hass, controls, self._control_changed))
         if self.ready:
             self._nowcast_tick()
             self._balance_tick()
@@ -299,6 +303,37 @@ class Engine:
         await self.house.async_flush()
         if self.emdata is not None:
             await self.emdata.async_close()
+
+    # ---- start classification: who started the load that runs now
+    @callback
+    def _control_changed(self, event: Event[EventStateChangedData]) -> None:
+        """A load switched on or off. On: the start registered by the executor within REGISTERED_S keeps its owner, else
+        "automation" when the change carries an automation context, else "manual". Off: the owner is cleared."""
+        eid = event.data["entity_id"]
+        key = next((k for k, d in self.devices.items() if d.entity == eid and d.role == "load"), None)
+        old, new = event.data["old_state"], event.data["new_state"]
+        if key is None or old is None or new is None or old.state == new.state:
+            return
+        if old.state in c.NOT_AVAILABLE or new.state in c.NOT_AVAILABLE:
+            return
+        was_on, now_on = old.state != "off", new.state != "off"
+        if was_on == now_on:
+            return
+        now = dt_util.now()
+        if not now_on:
+            self.loads.patch(key, "start", by=None, off_at=now.isoformat())
+            return
+        start = self.loads.get(key).start
+        at = dt_util.parse_datetime(str(start.at or ""))
+        registered = start.by not in (None, "", "manual", "automation") and at is not None \
+            and (now - at).total_seconds() < REGISTERED_S
+        if registered:
+            self.loads.patch(key, "start", on_at=now.isoformat())
+            return
+        auto = new.context.parent_id is not None
+        self.loads.patch(key, "start", by="automation" if auto else "manual", at=now.isoformat(), on_at=now.isoformat(),
+                         reason="classified: " + ("automation context" if auto else "no registration, no automation context"))
+        _LOGGER.info("Load %s switched on: started by %s", key, "automation" if auto else "manual")
 
     # ---- energy balance + supply stack
     @callback

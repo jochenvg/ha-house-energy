@@ -142,6 +142,22 @@ class Executor:
             self.e.loads.patch(key, "start", by=by, at=dt_util.now().isoformat(), reason=reason or "")
         return {"allowed": True, "bars": []}
 
+    def adopt(self, key: str, by: str, reason: str = "adopted") -> dict:
+        """Hand a load that is running now to a controller (or mark it "manual"): the record says `by` started it."""
+        d = self.e.devices.get(key)
+        if d is None or d.role != "load":
+            return {"ok": False, "reason": f"{key} is not a managed load"}
+        if not self.e.is_on(d):
+            return {"ok": False, "reason": f"{d.name} is not running"}
+        ls = self.e.loads.get(key)
+        now = dt_util.now().isoformat()
+        settings = ls.start.settings
+        if d.entity.startswith("climate.") and not settings:
+            settings = {"hvac_mode": self.state(d.entity), "temperature": _f(self.attr(d.entity, "temperature")),
+                        "fan_mode": None}
+        self.e.loads.patch(key, "start", by=by, at=now, on_at=ls.start.on_at or now, reason=reason, settings=settings)
+        return {"ok": True, "reason": "ok"}
+
     @staticmethod
     def _refused(gate: dict) -> dict:
         return {"ok": False, "reason": "running as a manual load" if gate.get("manual")

@@ -135,3 +135,31 @@ async def test_unknown_or_non_load_devices_are_refused(hass):
     assert (await e.executor.stop("dosing", by="t"))["ok"] is False
     with pytest.raises(Exception):  # noqa: B017 - the service refuses an unknown key
         await hass.services.async_call("house_energy", "start_load", {"key": "nobody", "by": "t"}, blocking=True)
+
+
+async def test_a_switch_on_is_classified_and_a_switch_off_clears_the_owner(hass):
+    _, e, _ = await setup_house(hass, states=AVAILABLE)
+    hass.states.async_set("switch.t_pump_mains", "on")
+    hass.states.async_set("switch.t_pump", "on")  # by hand: no registration, no automation context
+    await hass.async_block_till_done()
+    assert e.loads.get("pump").start.by == "manual"
+    hass.states.async_set("switch.t_pump", "off")
+    await hass.async_block_till_done()
+    assert e.loads.get("pump").start.by is None and e.loads.get("pump").start.off_at
+    assert (await e.executor.start("pump", by="schedule"))["ok"]  # registered by the executor: keeps its owner
+    await hass.async_block_till_done()
+    assert e.loads.get("pump").start.by == "schedule" and e.loads.get("pump").start.on_at
+
+
+async def test_adopt_hands_a_running_load_to_a_controller(hass):
+    _, e, _ = await setup_house(hass, states=AVAILABLE)
+    r = await hass.services.async_call("house_energy", "adopt_load", {"key": "room1", "by": "comfort"}, blocking=True,
+                                       return_response=True)
+    assert r["ok"] is False and "not running" in r["reason"]
+    hass.states.async_set("climate.t_room1", "heat", {"temperature": 22, "hvac_modes": ["off", "heat"]})
+    await hass.async_block_till_done()
+    r = await hass.services.async_call("house_energy", "adopt_load", {"key": "room1", "by": "comfort"}, blocking=True,
+                                       return_response=True)
+    assert r["ok"] is True
+    ls = e.loads.get("room1")
+    assert ls.start.by == "comfort" and ls.start.settings == {"hvac_mode": "heat", "temperature": 22.0, "fan_mode": None}

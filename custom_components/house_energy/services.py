@@ -88,6 +88,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
             return await e.executor.stop(call.data["key"], call.data["by"], call.data.get("reason", ""),
                                          call.data.get("force", False))
 
+    async def adopt_load(call: ServiceCall) -> ServiceResponse:
+        e = _entry(hass).runtime_data
+        _load(e, call.data["key"])
+        return e.executor.adopt(call.data["key"], call.data["by"], call.data.get("reason", "adopted"))
+
     async def clear_bar(call: ServiceCall) -> None:
         e = _entry(hass).runtime_data
         _load(e, call.data["key"])
@@ -113,6 +118,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vol.Optional("fan_mode"): cv.string, vol.Optional("check_budget"): cv.boolean}))
     reg(c.DOMAIN, "stop_load", stop_load, supports_response=SupportsResponse.OPTIONAL, schema=vol.Schema({
         KEY: cv.string, vol.Required("by"): cv.string, vol.Optional("reason"): cv.string, vol.Optional("force"): cv.boolean}))
+    reg(c.DOMAIN, "adopt_load", adopt_load, supports_response=SupportsResponse.OPTIONAL, schema=vol.Schema({
+        KEY: cv.string, vol.Required("by"): cv.string, vol.Optional("reason"): cv.string}))
     reg(c.DOMAIN, "clear_bar", clear_bar, schema=vol.Schema({KEY: cv.string, vol.Required("bar"): cv.string}))
     reg(c.DOMAIN, "house_seed", house_seed, schema=vol.Schema({
         vol.Optional("cost"): dict, vol.Optional("last_activity"): cv.string, vol.Optional("last_activity_entity"): cv.string}))

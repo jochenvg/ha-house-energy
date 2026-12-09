@@ -110,6 +110,7 @@ parameters; solar-only loads are planned into the hours where the model gives th
   every constant is a parameter. Unit-tested without Home Assistant.
 * **`engine.py`** reads states through roles/devices, runs the pure logic on timers and publishes results. It is the only
   place that knows about the state machine for reads.
+* **Start classification** (engine): a load switching on keeps the owner the executor registered within 2 minutes, else is "automation" (the change has an automation context) or "manual"; switching off clears the owner.
 * **`loads.py`** holds one typed `LoadState` per device (bars, start, stop, request, grant, overload, owner). Everything
   writes by direct calls (`loads.set_start(...)`), not through events. `sensor.<device>_load_state` shows the record.
 * **`executor.py`** is the one implementation of "start / stop a device safely": gate (bars, manual runs), requirement
@@ -168,6 +169,7 @@ configuration (`house_energy.import_config`, roles + parameters + devices), then
 | Service | Purpose |
 |---|---|
 | `start_load`, `stop_load` | start / stop a device through the gate and the verified sequences (for the user's own automations) |
+| `adopt_load` | hand a load that is running now to a controller (or mark it manual): used when taking over a running house |
 | `clear_bar` | remove a bar from a load |
 | `house_seed` | set the battery cost model and the last activity explicitly |
 | `export_config`, `import_config` | the whole configuration (roles, parameters, devices) as JSON |
