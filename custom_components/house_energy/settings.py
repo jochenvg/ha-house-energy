@@ -92,6 +92,7 @@ SETTINGS: tuple[Setting, ...] = (
     _num("pool_heat_target", "input_number.pool_heat_target", 28, 15, 35, 0.5, "°C"),
     _num("pool_banking_target", "input_number.pool_banking_target", 30, 15, 35, 0.5, "°C"),
     _num("pool_banking_min_battery_soc", "input_number.pool_banking_min_battery_soc", 90, 50, 100, 1, "%"),
+    _num("comfort_price_ceiling", "input_number.comfort_price_ceiling", 0.19, 0, 1, 0.0001, EUR),
     _num("pool_price_ceiling", "input_number.pool_price_ceiling", 0.12, 0, 1, 0.0001, EUR),
     # solar (battery grid charge)
     _num("solar_price_ceiling", "input_number.solar_price_ceiling", 0.12, 0, 1, 0.0001, EUR),
@@ -130,6 +131,7 @@ NAMES = {
     "pool_circulation_sources": "Pool circulation: energy sources", "pool_heat_sources": "Pool heating: energy sources",
     "pool_minimum_daily_run_time": "Pool: minimum daily run time", "pool_heat_target": "Pool: heat to",
     "pool_banking_target": "Pool solar banking: heat to", "pool_banking_min_battery_soc": "Pool solar banking: minimum battery",
+    "comfort_price_ceiling": "Comfort: price ceiling (allocator default)",
     "pool_price_ceiling": "Pool: price ceiling",
     "solar_price_ceiling": "Solar: price ceiling", "solar_pv_confidence": "Solar: forecast confidence",
     "solar_forecast_correction": "Solar: forecast correction (learned)",

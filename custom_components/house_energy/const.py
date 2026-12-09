@@ -5,6 +5,7 @@ from __future__ import annotations
 DOMAIN = "house_energy"
 SIGNAL_UPDATE = f"{DOMAIN}_update"
 SIGNAL_SETTINGS = f"{DOMAIN}_settings"
+SIGNAL_DEVICES = f"{DOMAIN}_devices"
 
 
 def device_info(entry_id: str):  # noqa: ANN201 - DeviceInfo, imported lazily to keep this module light

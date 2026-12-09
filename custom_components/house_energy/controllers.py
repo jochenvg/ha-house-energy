@@ -179,7 +179,7 @@ class ComfortController(_Controller):
                 mode, why = None, "climate control is off"
             sp = None
             if mode is not None and target is not None:
-                sp = cf.setpoint(target, e.num(f"input_number.comfort_offset_{key}", 0.0) or 0.0,
+                sp = cf.setpoint(target, e.setpoint_offset(key),
                                  cs.attributes if cs is not None else {})
             grant = d.get("grant") or {}
             ok = cf.granted(grant, now)

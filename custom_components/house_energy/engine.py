@@ -120,6 +120,22 @@ class Engine:
     def load_data(self, key: str) -> dict:
         return self.registry.data(key)
 
+    def device(self, key: str) -> Device | None:
+        """The device (config sub-entry) of a load key."""
+        return next((d for d in self.devices.values() if d.key == key), None)
+
+    def priority(self, key: str) -> float:
+        """A load's priority: its device's; the old helper only for a load without a device."""
+        if (d := self.device(key)) is not None:
+            return d.priority
+        return self.num(c.PRIORITY.format(key), c.DEFAULT_PRIORITY) or 0
+
+    def setpoint_offset(self, key: str) -> float:
+        """A comfort load's setpoint offset: its device's; the old helper only for a load without a device."""
+        if (d := self.device(key)) is not None:
+            return d.setpoint_offset
+        return self.num(f"input_number.comfort_offset_{key}", 0.0) or 0.0
+
     @staticmethod
     def now() -> float:
         return dt_util.utcnow().timestamp()
@@ -163,6 +179,7 @@ class Engine:
                                   translation_key="devices_invalid", translation_placeholders={"errors": text})
         else:
             ir.async_delete_issue(self.hass, c.DOMAIN, "devices_invalid")
+        async_dispatcher_send(self.hass, c.SIGNAL_DEVICES)
         async_dispatcher_send(self.hass, c.SIGNAL_UPDATE)
 
     # ---- lifecycle
@@ -344,7 +361,7 @@ class Engine:
             ceiling = self.num(c.CEILING.format(ctrl)) if ceiling is None else float(ceiling)
             reqs.append(Request(
                 key=k, controller=ctrl, need_wh=needs[k]["need_wh"],
-                priority=self.num(c.PRIORITY.format(k), c.DEFAULT_PRIORITY) or 0, running=k in running,
+                priority=self.priority(k), running=k in running,
                 manual=info[k]["manual"], enabled=self.is_state(c.CONTROLLER_ENABLED.format(ctrl), "on"), ceiling=ceiling,
                 sources=info[k]["req"].get("sources") or ["pv", "battery", "grid"]))
         grants, left = allocate(reqs, sinfo.get("tranches") or [])

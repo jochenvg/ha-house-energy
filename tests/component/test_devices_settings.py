@@ -145,3 +145,23 @@ async def test_removing_a_requirement_raises_a_repair(hass: HomeAssistant) -> No
     assert ("Pool pump", "unknown_requirement") in [(entry.runtime_data.devices[i].name, e)
                                                      for i, e in entry.runtime_data.device_errors]
     assert ir.async_get(hass).async_get_issue(DOMAIN, "devices_invalid") is not None
+
+
+async def test_device_numbers_edit_the_subentries_and_the_engine_reads_them(hass: HomeAssistant) -> None:
+    entry = await setup(hass)
+    engine = entry.runtime_data
+    assert hass.states.get("number.house_energy_pool_pump_priority").state == "7.0"
+    assert hass.states.get("number.house_energy_bedroom_4_ac_setpoint_offset").state == "1.5"
+    assert hass.states.get("number.house_energy_pool_pump_setpoint_offset") is None  # comfort loads only
+    assert engine.priority("pool_pump") == 7 and engine.setpoint_offset("bedroom_4_ac") == 1.5
+    hass.states.async_set("input_number.load_priority_pool_pump", "2")  # the old helper no longer counts
+    assert engine.priority("pool_pump") == 7
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.house_energy_pool_pump_priority",
+                                                           "value": 9}, blocking=True)
+    await hass.async_block_till_done()
+    assert by_key(entry)["pool_pump"].data["priority"] == 9 and engine.priority("pool_pump") == 9
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.house_energy_bedroom_4_ac_setpoint_offset",
+                                                           "value": 2.5}, blocking=True)
+    await hass.async_block_till_done()
+    assert engine.setpoint_offset("bedroom_4_ac") == 2.5
+    assert hass.states.get("number.house_energy_bedroom_4_ac_setpoint_offset").state == "2.5"
