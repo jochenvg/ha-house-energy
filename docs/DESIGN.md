@@ -2,7 +2,7 @@
 
 This document is the architecture of the `house_energy` integration after the generic rewrite. It replaces the
 migration-era design (shadow mode next to pyscript, mirrored YAML records, helper ids) described in the 0.x README and the
-owner's PLAN.md. The rewrite starts from the tested pure logic of 0.6.1 and re-shapes everything around it.
+the author's planning notes. The rewrite starts from the tested pure logic of 0.6.1 and re-shapes everything around it.
 
 ## 1. Requirements
 
@@ -159,13 +159,13 @@ The database DSN (optional EMData logging) is in the entry **data**, never in op
 
 Shadow mode and all comparison code, the mirror registry, helper sync / import / takeover, the `load_state_set` event
 protocol, the YAML-script action names, `links` / `profile` copies, the `allocator_enforce` flag, seven migration options,
-the entity-id constants (`const.py` 0.6), the house seed list and every pool/AC/Portugal-specific number.
+the entity-id constants (`const.py` 0.6), the house seed list and every pool or air-conditioner specific number.
 
 ## 6. Migrating an existing 0.6.x installation
 
 A one-time procedure, outside the component (`docs/MIGRATION.md`): remove the old entry, add the new one, apply a JSON
 configuration (`house_energy.import_config`, roles + parameters + devices), then seed the learned state
-(`house_energy.house_seed`). The author's installation is kept as data in `examples/portugal-house.json`, not as code.
+(`house_energy.house_seed`). An example installation is kept as data in `examples/example-house.json`, not as code.
 
 ## 7. Services
 

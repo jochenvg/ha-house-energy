@@ -108,7 +108,7 @@ async def test_the_example_configuration_is_valid(hass):
 
     from custom_components.house_energy.services import async_import_config
 
-    example = json.loads((Path(__file__).resolve().parents[2] / "examples" / "portugal-house.json").read_text())
+    example = json.loads((Path(__file__).resolve().parents[2] / "examples" / "example-house.json").read_text())
     entry, _, _ = await setup_house(hass, devices=[])
     assert async_import_config(hass, entry, example) == []
     await reloaded(hass)

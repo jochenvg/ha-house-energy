@@ -24,8 +24,12 @@ how they depend on each other, contracted power, PV array, tariffs) comes from t
 
 ## Install
 
-Copy `custom_components/house_energy` into the Home Assistant configuration, restart, then *Settings → Devices & services →
-Add integration → House energy*.
+**HACS / Marketplace:** add `jochenvg/ha-house-energy` as a custom repository (category *Integration*), download it,
+restart Home Assistant, then *Settings → Devices & services → Add integration → House energy*.
+
+**Manually:** copy `custom_components/house_energy` into the Home Assistant configuration and restart.
+
+Home Assistant 2026.10 or newer.
 
 ## Configure
 
@@ -38,7 +42,8 @@ Add integration → House energy*.
 4. Switch overload protection on only after checking the limits (`overload_enabled` parameter).
 
 The whole configuration can be exported and imported as JSON (`house_energy.export_config`, `house_energy.import_config`);
-[examples/portugal-house.json](examples/portugal-house.json) is one installation as data.
+[examples/example-house.json](examples/example-house.json) is one installation as data (a house with an inverter and
+battery, air conditioners behind shared and separate meters, and a pool pump with a heat pump).
 
 The master **Command devices** setting turns the integration into a dry run: everything is decided and shown, nothing is
 commanded (overload protection excepted: it is safety).

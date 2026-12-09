@@ -2,7 +2,7 @@
 
 1.0 is a rewrite: the options (seven migration switches), the helper-id settings, the `load_state_set` event protocol and the
 `links` / `profile` fields of the load records are gone. The configuration is new, so the move is a procedure, not an
-automatic migration. The author's installation as data is `examples/portugal-house.json`.
+automatic migration. An example installation as data is `examples/example-house.json`.
 
 ## Procedure
 
