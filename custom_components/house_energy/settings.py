@@ -106,6 +106,8 @@ SETTINGS: tuple[Setting, ...] = (
     _num("price_vazio", "input_number.price_vazio_eur_kwh", 0.1099, 0, 1, 0.0001, EUR),
     _num("price_fora_vazio", "input_number.price_fora_vazio_eur_kwh", 0.1899, 0, 1, 0.0001, EUR),
     _num("battery_round_trip_efficiency", "input_number.battery_round_trip_efficiency", 0.95, 0.5, 1, 0.01),
+    # house
+    _sw("house_occupied", "input_boolean.house_occupied", False, "mdi:home-account"),
     # grid overload protection
     _num("overload_level1_cap_a", "input_number.overload_level1_cap_a", 30, 0, 40, 0.5, "A", "mdi:current-ac"),
     _num("overload_level2_a", "input_number.overload_level2_a", 32, 0, 40, 0.5, "A", "mdi:alert-octagon"),
@@ -139,6 +141,7 @@ NAMES = {
     "solar_max_charge_power": "Solar: maximum grid-charge power",
     "price_surplus": "Price: surplus solar sold", "price_vazio": "Price: grid, vazio (off-peak)",
     "price_fora_vazio": "Price: grid, fora vazio (peak)", "battery_round_trip_efficiency": "Battery round-trip efficiency",
+    "house_occupied": "House occupied (manual)",
     "overload_level1_cap_a": "Overload: level 1 cap", "overload_level2_a": "Overload: level 2 threshold",
 }
 assert set(NAMES) == set(BY_KEY)

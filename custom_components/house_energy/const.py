@@ -74,6 +74,10 @@ EMDATA_LIVE_POWER = {"grid": "sensor.grid_shelly_energy_meter_power", "ac": "sen
 OPT_REGISTRY = "registry"  # the integration owns the load registry (sensor.load_state_*); off = mirrors the YAML
 OPT_ACTIONS = "actions"  # the device sequences run in the integration (actions.py), not the YAML scripts
 OPT_SETTINGS = "own_settings"  # the controllers read the integration's setting entities, not the YAML helpers
+OPT_PRICES = "own_prices"  # energy prices + battery cost model here, not packages/energy_prices.yaml
+OPT_OWN_OCCUPANCY = "own_occupancy"  # binary_sensor.house_occupancy here, not packages/occupancy.yaml
+OPT_OVERLOAD = "overload"  # grid overload protection: off (YAML) / shadow (compare with the YAML) / live (YAML gone)
+OVERLOAD_MODES = ["off", "shadow", "live"]
 OPT_LIVE = "live"  # the integration acts (writes requests and grants, runs the device scripts); off = shadow next to pyscript
 OPT_OCCUPANCY = "occupancy_sensor"  # any binary_sensor: its logic stays outside the integration
 OPT_OUTDOOR = "outdoor_temperature_sensor"

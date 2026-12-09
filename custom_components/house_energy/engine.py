@@ -28,6 +28,7 @@ from .actions import ACTIONS, Actions
 from .controllers import ComfortController, NowcastController, PoolController, SolarController
 from .db import Database
 from .emdata import EmDataIngest
+from .house import House
 from .logic import INTERVAL
 from .logic.allocation import H, Request, allocate, group_share_w, group_source, need_wh
 from .logic.balance import EnergyBalance, iso
@@ -35,6 +36,7 @@ from .logic.devices import Device, validate
 from .logic.emdata import IntervalAccounting
 from .logic.stack import StackInputs, build, consumption_w, tou_sign
 from .logic.tracker import PowerTracker
+from .overload import Overload
 from .registry import LoadRegistry
 from .settings import BY_HELPER, SettingsStore
 
@@ -66,6 +68,8 @@ class Engine:
         self.own_actions = bool(options.get(c.OPT_ACTIONS))  # device sequences here, not the YAML scripts
         self.settings.on_change.append(self._setting_changed)
         self.actions = Actions(self)
+        self.house = House(self, bool(options.get(c.OPT_PRICES)), bool(options.get(c.OPT_OWN_OCCUPANCY)))
+        self.overload = Overload(self, options.get(c.OPT_OVERLOAD) or "off")
         self.devices: dict[str, Device] = {}
         self.device_errors: list[tuple[str, str]] = []
         self.seeding = False
@@ -192,6 +196,11 @@ class Engine:
         if self.emdata is not None and entry is not None:
             self.emdata.start(entry)
         self.registry.start()
+        for name, part in (("house", self.house), ("overload protection", self.overload)):
+            try:
+                part.start()
+            except Exception:
+                _LOGGER.exception("Starting the %s failed", name)
         now = self.now()
         self.balance.advance(now)
         for key, eid in c.BALANCE_SOURCES.items():
@@ -213,6 +222,8 @@ class Engine:
 
     @callback
     def stop(self) -> None:
+        self.overload.stop()
+        self.house.stop()
         self.registry.stop()
         self.settings.stop_sync()
         while self._unsub:

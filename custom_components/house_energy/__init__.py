@@ -17,8 +17,9 @@ from homeassistant.helpers.start import async_at_started
 from .const import OPT_DSN, SIGNAL_SETTINGS
 from .engine import Engine
 from .seed import async_seed, devices_of
+from .services import async_setup_services
 
-PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.SELECT]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.SELECT]
 
 type HouseEnergyConfigEntry = ConfigEntry[Engine]
 
@@ -27,8 +28,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     engine = Engine(hass, dict(entry.options), entry.data.get(OPT_DSN))
     await engine.settings.async_load()
     await engine.registry.async_load()
+    await engine.house.async_load()
     engine.set_devices(devices_of(entry))
     entry.runtime_data = engine
+    async_setup_services(hass)
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -86,6 +89,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry)
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     await entry.runtime_data.settings.async_flush()
     await entry.runtime_data.registry.async_flush()
+    await entry.runtime_data.house.async_flush()
     if ok and entry.runtime_data.emdata is not None:
         await entry.runtime_data.emdata.async_close()
     return ok

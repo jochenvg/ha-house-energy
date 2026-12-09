@@ -97,6 +97,9 @@ class HouseEnergyOptionsFlow(OptionsFlow):
             vol.Required(c.OPT_REGISTRY, default=current.get(c.OPT_REGISTRY, False)): bool,
             vol.Required(c.OPT_ACTIONS, default=current.get(c.OPT_ACTIONS, False)): bool,
             vol.Required(c.OPT_SETTINGS, default=current.get(c.OPT_SETTINGS, False)): bool,
+            vol.Required(c.OPT_PRICES, default=current.get(c.OPT_PRICES, False)): bool,
+            vol.Required(c.OPT_OWN_OCCUPANCY, default=current.get(c.OPT_OWN_OCCUPANCY, False)): bool,
+            vol.Required(c.OPT_OVERLOAD, default=current.get(c.OPT_OVERLOAD, "off")): _select(c.OVERLOAD_MODES),
         })
         return self.async_show_form(step_id="house", data_schema=schema)
 

@@ -38,13 +38,19 @@
           "live": "Live: act in place of the pyscript apps",
           "registry": "Own the load registry (sensor.load_state_*)",
           "actions": "Run the device sequences here (not the YAML scripts)",
-          "own_settings": "Use this integration's settings (not the YAML helpers)"
+          "own_settings": "Use this integration's settings (not the YAML helpers)",
+          "own_prices": "Own the energy prices and the battery cost model",
+          "own_occupancy": "Own the house occupancy sensor",
+          "overload": "Grid overload protection"
         },
         "data_description": {
           "live": "On: this integration writes the grants and requests, runs the device scripts and sets the battery charging (each controller still only acts while its act switch is on). Turn the pyscript apps comfort, pool, solar, allocator, energy_balance, supply_stack and pv_nowcast off first. Off: it only decides and compares (shadow).",
           "registry": "On: this integration keeps the loads' records and publishes sensor.load_state_<key> itself. First remove the template sensors from packages/load_state.yaml and their entity registry entries. Off: it mirrors the YAML sensors and checks its copy against them.",
           "actions": "On: the safe start/stop sequences (ACs, pool pump, pool heat pump) run in this integration instead of the scripts load_start_climate, load_stop_climate and pool_*. The scripts stay for the YAML that still calls them.",
-          "own_settings": "On: the controllers read the switch, number and select entities of this integration. Turning it on imports the helpers' values once more; while the helpers exist they are kept in step both ways, so the dashboards keep working until they are retired."
+          "own_settings": "On: the controllers read the switch, number and select entities of this integration. Turning it on imports the helpers' values once more; while the helpers exist they are kept in step both ways, so the dashboards keep working until they are retired.",
+          "own_prices": "On: sensor.energy_price_* and sensor.battery_stored_energy_cost are published here (same entity ids). First delete packages/energy_prices.yaml and the template entities' registry entries. Off: the YAML publishes them and this keeps a copy of the cost model.",
+          "own_occupancy": "On: binary_sensor.house_occupancy is published here from the entities labelled occupancy_source and the 'House occupied (manual)' switch. First delete packages/occupancy.yaml and its registry entries.",
+          "overload": "off: the YAML protects. shadow: the YAML protects; this computes the same and compares (writes nothing). live: this protects (delete packages/overload.yaml, the two owner automations and their registry entries first)."
         }
       },
       "meter": {

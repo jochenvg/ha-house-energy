@@ -20,6 +20,7 @@ from .engine import Engine
 from .logic.devices import describe
 from .logic.emdata import CHANNELS
 from .registry import NAMES
+from .takeover import BatteryCostSensor, OverloadSensor, OverloadStatusSensor, PriceSensor, free
 
 PRICE_UNIT = "EUR/kWh"
 
@@ -43,6 +44,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
                          unit=UnitOfEnergy.WATT_HOUR),
     ]
     entities += [LoadStateSensor(engine, device, key) for key in engine.registry.keys if key in engine.registry.owned]
+    if engine.house.own_prices:
+        for which in ("grid_now", "grid_next_interval", "battery_delivered"):
+            if free(hass, f"sensor.energy_price_{which}"):
+                entities.append(PriceSensor(engine, entry.entry_id, device, which))
+        if free(hass, "sensor.battery_stored_energy_cost"):
+            entities.append(BatteryCostSensor(engine, entry.entry_id, device))
+    if engine.overload.mode != "off":
+        entities.append(OverloadStatusSensor(engine, entry.entry_id, device))
+    if engine.overload.mode == "live":
+        entities += [OverloadSensor(engine, entry.entry_id, device, w) for w in
+                     ("grid_import_current", "level1_threshold", "shed_plan") if free(hass, f"sensor.overload_{w}")]
     if engine.emdata is not None:
         entities.append(MeterConnectionSensor(engine, entry.entry_id, device))
         for component, name in CHANNELS.items():
