@@ -182,6 +182,12 @@ class ComfortController(Controller):
             ls = e.loads.get(d.key)
             cs = self.hass.states.get(d.entity)
             ac_state = cs.state if cs is not None else "unavailable"
+            if e.unreachable(d):  # no decision while its integration is away: the request and the run stay as they were
+                rooms[d.key] = {"temp": None, "ac": ac_state, "by": ls.start.by, "want": ls.request.want,
+                                "mode": ls.request.mode, "setpoint": ls.request.setpoint, "policy": ls.request.policy,
+                                "sources": ls.request.sources, "grant": ls.grant.state if ls.grant else None,
+                                "reason": "device unavailable: no decision", "action": None}
+                continue
             is_on = ac_state not in OFF_STATES
             by = ls.start.by
             manual = is_on and by == "manual"
@@ -309,6 +315,15 @@ class ScheduleController(Controller):
         out = {}
         for d in self._kind("thermal"):
             ls = e.loads.get(d.key)
+            if e.unreachable(d):  # no decision while its integration is away
+                r = ls.request
+                req = {"controller": self.name, "want": r.want, "mode": r.mode, "setpoint": r.setpoint,
+                       "policy": r.policy, "ceiling": r.ceiling, "sources": r.sources, "reason": "device unavailable: no decision"}
+                out[d.key] = {"kind": "thermal", "on": False, "by": ls.start.by, "temperature": None, "samples": 0,
+                              "request": req, "grant": ls.grant.state if ls.grant else None, "action": None,
+                              "ready": False, "granted": granted_now(ls.grant, now), "ours": False,
+                              "srcs": r.sources or [], "ceiling": r.ceiling}
+                continue
             on = e.is_on(d)
             by = ls.start.by if on else None
             ours, manual = on and by == self.name, by == "manual"
@@ -365,6 +380,12 @@ class ScheduleController(Controller):
         local = self.local(now)
         for d in self._kind("timed"):
             ls = e.loads.get(d.key)
+            if e.unreachable(d):  # no decision while its integration is away
+                out[d.key] = {"kind": "timed", "on": False, "by": ls.start.by, "run_today_h": round(self.run_h.get(d.key, 0.0), 2),
+                              "minimum_h": s.num(f"{d.key}.minimum_run_h"), "hours_left_today": None, "must_run": False,
+                              "request": {"want": ls.request.want, "reason": "device unavailable: no decision"},
+                              "grant": ls.grant.state if ls.grant else None, "action": None}
+                continue
             on = e.is_on(d)
             by = ls.start.by if on else None
             ours, manual = on and by == self.name, by == "manual"

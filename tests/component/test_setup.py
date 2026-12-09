@@ -4,7 +4,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.house_energy.const import DOMAIN
-from tests.component.harness import DEVICES, ROLES, setup_house
+from tests.component.harness import DEVICES, ROLES, reloaded, setup_house
 
 
 def entity_ids(hass, domain, entry):
@@ -73,7 +73,7 @@ async def test_export_and_import_round_trip(hass):
     exported["params"] = {"contracted_power_w": 6000}
     res = await hass.services.async_call(DOMAIN, "import_config", {"config": exported}, blocking=True, return_response=True)
     assert res == {"ok": True, "problems": []}
-    await hass.async_block_till_done()
+    await reloaded(hass)
     engine = entry.runtime_data  # the entry reloaded
     assert set(engine.devices) == {"pump_mains", "pump", "dosing"} and engine.p.contracted_power_w == 6000
 
@@ -96,7 +96,7 @@ async def test_a_renamed_entity_is_followed(hass):
     hass.states.async_remove("switch.t_pump")
     reg.async_get_or_create("switch", "test", "pump_uid", suggested_object_id="t_pump")
     reg.async_update_entity("switch.t_pump", new_entity_id="switch.renamed_pump")
-    await hass.async_block_till_done()
+    await reloaded(hass)
     engine = entry.runtime_data
     assert engine.devices["pump"].entity == "switch.renamed_pump"
     assert engine.devices["dosing"].follows == "pump"
@@ -111,7 +111,7 @@ async def test_the_example_configuration_is_valid(hass):
     example = json.loads((Path(__file__).resolve().parents[2] / "examples" / "portugal-house.json").read_text())
     entry, _, _ = await setup_house(hass, devices=[])
     assert async_import_config(hass, entry, example) == []
-    await hass.async_block_till_done()
+    await reloaded(hass)
     engine = entry.runtime_data
     assert len(engine.devices) == 12 and engine.device_errors == []  # 11 devices and the implicit grid charge
     assert engine.p.contracted_power_w == 6900 and engine.role("battery_grid_charge_switch")

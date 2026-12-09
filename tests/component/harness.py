@@ -98,3 +98,15 @@ async def setup_house(hass: HomeAssistant, roles: dict | None = None, params: di
     await hass.async_block_till_done()
     calls = fake_services(hass)  # after the setup: the real switch / climate services would replace earlier fakes
     return entry, entry.runtime_data, calls
+
+
+async def reloaded(hass) -> None:
+    """Let the debounced entry reload (RELOAD_DELAY_S after the last change) happen."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done()

@@ -4,7 +4,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.house_energy import const as c
-from tests.component.harness import setup_house
+from tests.component.harness import reloaded, setup_house
 
 
 async def test_the_entry_is_created_empty(hass):
@@ -48,7 +48,7 @@ async def test_parameters_are_saved_with_their_types(hass):
     p = entry.options["params"]
     assert p["contracted_power_w"] == 6900 and isinstance(p["contracted_power_w"], int)
     assert p["day_start_hour"] == 7 and p["default_power_factor"] == 0.97
-    await hass.async_block_till_done()
+    await reloaded(hass)
     assert entry.runtime_data.p.contracted_power_w == 6900  # the entry reloaded with them
 
 
@@ -61,7 +61,7 @@ async def test_a_device_is_added_through_the_sub_entry_flow(hass):
     assert r["step_id"] == "load"
     r = await flow.async_configure(r["flow_id"], {"kind": "timed", "power_w": 500, "shed_step": 4})
     assert r["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+    await reloaded(hass)
     d = entry.runtime_data.devices["garden_pump"]
     assert d.entity == "switch.t_pump" and d.kind == "timed" and d.power_w == 500 and d.shed_step == 4
 
@@ -77,5 +77,5 @@ async def test_the_device_flow_checks_the_whole_set(hass):
     r = await flow.async_configure(r["flow_id"], {"name": "Heater", "role": "load", "entity": "switch.new"})
     r = await flow.async_configure(r["flow_id"], {"kind": "thermal", "power_w": 900, "requires": ["pump"]})
     assert r["type"] is FlowResultType.CREATE_ENTRY  # a valid set is accepted
-    await hass.async_block_till_done()
+    await reloaded(hass)
     assert entry.runtime_data.devices["heater"].requires == ("pump",)

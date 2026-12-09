@@ -92,3 +92,11 @@ def test_temperature_smoother_trust_and_keep():
     assert sm.update(20, 400, 22.0, True) == pytest.approx(21.0)
     assert sm.update(30, 0, 25.0, True) == pytest.approx(21.0)  # not trusted: keeps the last value
     assert sm.update(4000, 0, None, True) is None  # too old
+
+
+def test_heat_want_keeps_a_banking_run_while_the_battery_is_unknown():
+    from custom_components.house_energy.logic import schedule as sc
+    want, policy, _, _ = sc.heat_want(False, 24, 20, "banking", True, 28, 90, None, 0.5)
+    assert want and policy == "banking"
+    want, *_ = sc.heat_want(False, 24, 20, None, True, 28, 90, None, 0.5)
+    assert not want

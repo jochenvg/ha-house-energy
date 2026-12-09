@@ -14,9 +14,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.start import async_at_started
 
-from .const import SUBENTRY_TYPE
+from .const import DOMAIN, SUBENTRY_TYPE
 from .engine import Engine
 from .logic.devices import Device
 from .services import async_setup_services
@@ -65,12 +66,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     return True
 
 
+RELOAD_DELAY_S = 3
+
+
 async def _entry_updated(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> None:
-    """Options or devices changed: reload (timers, entities and the devices are rebuilt)."""
-    await hass.config_entries.async_reload(entry.entry_id)
+    """Options or devices changed: reload once (timers, entities and the devices are rebuilt). An import changes the
+    entry many times in a row (one per device): the reload waits until the changes stop."""
+    pending = hass.data.setdefault(DOMAIN, {})
+    if (cancel := pending.pop(entry.entry_id, None)) is not None:
+        cancel()
+
+    async def reload(_now: Any) -> None:
+        pending.pop(entry.entry_id, None)
+        await hass.config_entries.async_reload(entry.entry_id)
+
+    pending[entry.entry_id] = async_call_later(hass, RELOAD_DELAY_S, reload)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) -> bool:
+    if (cancel := hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)) is not None:
+        cancel()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         await entry.runtime_data.async_flush()

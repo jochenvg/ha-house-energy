@@ -64,14 +64,15 @@ def heat_want(allowed: bool, target: float | None, temp: float | None, policy_no
             why = f"{temp:.1f} (mean) at target {target}"
         if want:
             policy, sp = "heating", target
-    if not want and banking_on and banking_target is not None and banking_min_soc is not None and soc is not None:
-        banking_now = policy_now == "banking"
-        soc_ok = soc >= (banking_min_soc - 3 if banking_now else banking_min_soc)
+    banking_now = policy_now == "banking"
+    if not want and banking_on and banking_target is not None and banking_min_soc is not None \
+            and (soc is not None or banking_now):  # a battery reading that drops out keeps a running run
+        soc_ok = True if soc is None else soc >= (banking_min_soc - 3 if banking_now else banking_min_soc)
         bt = banking_target
         if soc_ok and (temp is None or temp < bt - hyst or (banking_now and temp < bt + hyst)):
             want, policy, sp = True, "banking", bt
-            why = (f"solar banking: {'not measured yet' if temp is None else f'{temp:.1f}'}, target {bt}, "
-                   f"battery {soc:.0f} % (min {banking_min_soc:.0f} %)")
+            batt = "battery unknown, keeping the run" if soc is None else f"battery {soc:.0f} % (min {banking_min_soc:.0f} %)"
+            why = f"solar banking: {'not measured yet' if temp is None else f'{temp:.1f}'}, target {bt}, {batt}"
     return want, policy, sp, why
 
 

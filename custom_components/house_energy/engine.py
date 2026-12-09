@@ -180,6 +180,15 @@ class Engine:
             return s.state not in c.OFF_STATES
         return s.state == "on"
 
+    def unreachable(self, d: Device) -> bool:
+        """The device's own entity is unavailable while the mains it needs (if any) is on: the integration behind it is
+        restarting or lost: no decision is made for it (a device behind a switched-off mains is simply off)."""
+        s = self.st(d.entity)
+        if s is not None and s not in c.NOT_AVAILABLE:
+            return False
+        return all(self.st(self.devices[r].entity) != "off" for r in d.requires
+                   if r in self.devices and self.devices[r].role == "mains")
+
     def device_for(self, key: str) -> Device | None:
         return self.devices.get(key)
 

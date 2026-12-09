@@ -23,6 +23,9 @@ def demand(pol: Policy, temp: float | None, running_mode: str | None) -> tuple[s
     """Return (heat | cool | None, target, reason). Heat when below target - 0.5 and continue until above target + 0.5;
     cool mirrored. Heat wins if both apply. running_mode = the mode our own run is in (None if not ours)."""
     if temp is None:
+        if running_mode in ("heat", "cool"):  # a sensor that drops out for a moment does not stop a run
+            tgt = pol.heat_target if running_mode == "heat" else pol.cool_target
+            return running_mode, tgt, "room temperature unknown: keeping the run"
         return None, None, "no room temperature"
     ht, ct = pol.heat_target, pol.cool_target
     hy = pol.hyst
@@ -39,8 +42,10 @@ def banking(enabled: bool, temp: float | None, running_banking: bool, soc: float
             min_soc: float | None, hyst: float = 0.5) -> tuple[float, str] | None:
     """Vacant solar banking: heat towards the banking target from solar only while the battery is at or above min_soc
     (continues down to 3 % below it). Returns (target, reason) or None."""
-    if not enabled or temp is None or target is None or min_soc is None or soc is None:
+    if not enabled or temp is None or target is None or min_soc is None:
         return None
+    if soc is None:  # the battery reading dropped out: keep a running run, never start one
+        return (target, "solar banking: battery unknown, keeping the run") if running_banking else None
     if running_banking:
         ok = temp < target + hyst and soc >= min_soc - 3
     else:
