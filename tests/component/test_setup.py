@@ -115,3 +115,38 @@ async def test_the_example_configuration_is_valid(hass):
     engine = entry.runtime_data
     assert len(engine.devices) == 12 and engine.device_errors == []  # 11 devices and the implicit grid charge
     assert engine.p.contracted_power_w == 6900 and engine.role("battery_grid_charge_switch")
+
+
+def _device(reg, entry, key):
+    from homeassistant.helpers import device_registry as dr
+
+    ident = entry.entry_id if key is None else f"{entry.entry_id}_{key}"
+    return next(d for d in dr.async_entries_for_config_entry(reg, entry.entry_id) if (DOMAIN, ident) in d.identifiers)
+
+
+async def test_a_loads_device_belongs_to_its_sub_entry(hass):
+    from homeassistant.helpers import device_registry as dr
+
+    entry, engine, _ = await setup_house(hass)
+    reg, er_reg = dr.async_get(hass), er.async_get(hass)
+    sid = next(s for s, sub in entry.subentries.items() if sub.data["key"] == "pump")
+    dev = _device(reg, entry, "pump")
+    assert dev.config_subentry_id == sid
+    assert all(e.config_subentry_id == sid for e in er.async_entries_for_device(er_reg, dev.id))
+    house = _device(reg, entry, None)
+    assert house.config_subentry_id is None
+
+
+async def test_a_device_linked_to_the_entry_is_moved_to_its_sub_entry(hass):
+    from homeassistant.helpers import device_registry as dr
+
+    from custom_components.house_energy.entities import link_devices
+
+    entry, engine, _ = await setup_house(hass)
+    reg = dr.async_get(hass)
+    sid = next(s for s, sub in entry.subentries.items() if sub.data["key"] == "pump")
+    dev = _device(reg, entry, "pump")
+    reg.async_update_device(dev.id, new_config_subentry_id=None)  # as in 1.0.0
+    assert reg.async_get(dev.id).config_subentry_id is None
+    link_devices(hass, entry)
+    assert reg.async_get(dev.id).config_subentry_id == sid

@@ -3,12 +3,16 @@ the user may rename them freely (the integration never refers to its own entity 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.core import callback
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_UPDATE
 
@@ -24,6 +28,30 @@ def main_device(entry_id: str) -> DeviceInfo:
 def load_device(entry_id: str, key: str, name: str) -> DeviceInfo:
     return DeviceInfo(identifiers={(DOMAIN, f"{entry_id}_{key}")}, name=name, manufacturer="ha-house-energy",
                       model="Managed device")
+
+
+def subentry_ids(entry: ConfigEntry) -> dict[str, str]:
+    """Device key -> id of the sub-entry that holds it."""
+    return {sub.data["key"]: sid for sid, sub in entry.subentries.items() if "key" in sub.data}
+
+
+def add_entities(entry: ConfigEntry, add: AddConfigEntryEntitiesCallback, ents: Iterable[Entity]) -> None:
+    """Add entities: those of a load (`device_key`) under that load's sub-entry, the rest under the entry."""
+    ids, groups = subentry_ids(entry), {}
+    for ent in ents:
+        groups.setdefault(ids.get(getattr(ent, "device_key", None)), []).append(ent)
+    for sid, group in groups.items():
+        add(group, config_subentry_id=sid)
+
+
+def link_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """A load's device belongs to the load's sub-entry (version 1.0.0 left it on the entry itself)."""
+    reg = dr.async_get(hass)
+    ids = {f"{entry.entry_id}_{key}": sid for key, sid in subentry_ids(entry).items()}
+    for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
+        sid = next((ids[i] for d, i in dev.identifiers if d == DOMAIN and i in ids), None)
+        if sid is not None and dev.config_subentry_id != sid:
+            reg.async_update_device(dev.id, new_config_subentry_id=sid)
 
 
 class EngineEntity:

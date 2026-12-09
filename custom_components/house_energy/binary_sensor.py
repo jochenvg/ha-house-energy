@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HouseEnergyConfigEntry
-from .entities import EngineEntity, main_device
+from .entities import EngineEntity, add_entities, main_device
 
 
 class EngineBinary(EngineEntity, BinarySensorEntity):
@@ -48,4 +48,4 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
             B(e, eid, "overload_blind", "Overload: meter blind", dev, lambda e: e.overload.blind,
               device_class=BinarySensorDeviceClass.PROBLEM),
         ]
-    async_add_entities(ents)
+    add_entities(entry, async_add_entities, ents)

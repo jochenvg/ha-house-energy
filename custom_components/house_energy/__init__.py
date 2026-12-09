@@ -19,6 +19,7 @@ from homeassistant.helpers.start import async_at_started
 
 from .const import DOMAIN, SUBENTRY_TYPE
 from .engine import Engine
+from .entities import link_devices
 from .logic.devices import Device
 from .services import async_setup_services
 
@@ -45,6 +46,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     await engine.loads.async_load(list(engine.devices))
     await engine.house.async_load()
     entry.runtime_data = engine
+    link_devices(hass, entry)
     async_setup_services(hass)
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
 
