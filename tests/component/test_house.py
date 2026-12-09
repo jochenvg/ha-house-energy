@@ -102,3 +102,21 @@ async def test_seed_sets_the_last_activity(hass):
                                    blocking=True)
     assert e.house.activity == {"last_activity": old, "last_activity_entity": "x.y"}
     assert e.house.occupied() is False
+
+
+async def test_the_meter_channel_is_looked_up_by_its_configured_name(hass):
+    from types import SimpleNamespace
+
+    from custom_components.house_energy.logic.emdata import IntervalAccounting
+
+    _, e, _ = await setup_house(hass)
+    assert e.meter_last("grid") is None  # no ingest
+    acc = IntervalAccounting(channels={"em1data:2": "grid", "em1data:1": "ac"})
+    e.emdata = SimpleNamespace(accounting=acc)
+    assert e.meter_last("grid") is None and e.meter_last("nothing") is None  # no finished interval yet
+    acc.finalize("em1data:2", 1_796_774_400)
+    net, attrs = e.meter_last("grid")
+    assert attrs["interval_start"].startswith("20") and net == 0.0
+    e._annotate({"interval_start": attrs["interval_start"]})  # must not raise
+    e._interval_closed()
+    e.emdata = None  # the stand-in has no connection to close

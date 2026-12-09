@@ -343,10 +343,16 @@ class Engine:
             if self.role(role) == eid:
                 self.balance.set_value(key, _num(event.data["new_state"]), self.now())
 
-    def _annotate(self, entry: dict) -> None:
+    def meter_last(self, channel: str) -> tuple[float, dict] | None:
+        """The last finished quarter-hour of a meter channel (by its configured name), or None."""
         if self.emdata is None:
-            return
-        last = self.emdata.accounting.last("grid")
+            return None
+        acc = self.emdata.accounting
+        comp = next((k for k, n in acc.channels.items() if n == channel), None)
+        return None if comp is None else acc.last(comp)
+
+    def _annotate(self, entry: dict) -> None:
+        last = self.meter_last("grid")
         if last is not None and last[1]["interval_start"] == entry["interval_start"]:
             entry["meter_grid_net"] = last[0]
 
@@ -372,10 +378,9 @@ class Engine:
         if first or last.get("partial"):
             return
         import_wh = last["import"]
-        if self.emdata is not None:
-            m = self.emdata.accounting.last("grid")
-            if m is not None and m[1]["interval_start"] == last["interval_start"]:
-                import_wh = m[1]["import_wh"]
+        m = self.meter_last("grid")
+        if m is not None and m[1]["interval_start"] == last["interval_start"]:
+            import_wh = m[1]["import_wh"]
         self.house.interval_done(last["interval_start"], import_wh / 1000)
 
     def grid_threshold_a(self) -> float:

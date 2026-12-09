@@ -330,7 +330,8 @@ class Executor:
         if not result:
             await self.notify(f"Stop failed: {d.name}", f"{by} could not switch {d.entity} off after {TRIES} attempts "
                                f"(now {self.state(d.entity)}).", f"house_energy_stop_failed_{d.key}")
-        return {"ok": result, "reason": "ok" if result else "device did not switch off", "state": self.state(d.entity)}
+        return {"ok": result, "reason": "ok" if result else "device did not switch off, or still draws power",
+                "state": self.state(d.entity)}
 
     # ---- mains policy
     def _allowed(self, dep: Device) -> bool:
