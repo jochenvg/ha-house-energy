@@ -33,6 +33,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _start() -> None:
+        if engine.own_settings:  # the cutover (once: a fresh import from the helpers), then keep them in step
+            await engine.settings.async_take_over()
+            engine.settings.start_sync()
+            async_dispatcher_send(hass, SIGNAL_SETTINGS)
         engine.start(entry)
         # once Home Assistant runs, the YAML helpers have their states: import them (first time only) and add the house's
         # devices when there are none yet

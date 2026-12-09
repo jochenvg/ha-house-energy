@@ -2,18 +2,29 @@
 
 Each setting was a helper in the YAML packages; its value is imported from that helper once, the first time the settings
 store is created. Until the cutover the controllers still read the helpers (the shadow comparison needs the same inputs as
-pyscript); these entities become their source when pyscript is retired, after a fresh import.
+pyscript).
+
+Option "own_settings" (the cutover): the values are imported from the helpers once more, then these entities are the source
+the controllers read (Engine.state/num answer for a helper's entity id from here). While the helpers still exist they are
+kept in step both ways (a change on either side is copied to the other), so the dashboards and the YAML that still read
+them keep working until they are retired.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_SETTINGS
+
+_LOGGER = logging.getLogger(__name__)
 
 SOURCE_OPTIONS = ["Solar only", "Solar + battery", "Solar + battery + grid"]
 EUR = "EUR/kWh"
@@ -95,6 +106,7 @@ SETTINGS: tuple[Setting, ...] = (
     _num("overload_level2_a", "input_number.overload_level2_a", 32, 0, 40, 0.5, "A", "mdi:alert-octagon"),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
+BY_HELPER = {s.helper: s for s in SETTINGS if s.helper}
 NAMES = {
     "comfort_enabled": "Comfort control", "pool_enabled": "Pool control", "solar_enabled": "Solar control",
     "comfort_occupied_heating": "Comfort occupied: heating", "comfort_occupied_cooling": "Comfort occupied: cooling",
@@ -147,6 +159,8 @@ class SettingsStore:
         self.values: dict[str, Any] = {}
         self.imported: dict[str, str] = {}  # key -> helper it was imported from (diagnostics)
         self.needs_import = False
+        self.own = False  # the cutover: the source of the controllers (stored, so a restart does not re-import)
+        self._unsub: list[Callable[[], None]] = []
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
@@ -154,6 +168,7 @@ class SettingsStore:
         data = data or {}
         self.values = {s.key: (data.get("values") or {}).get(s.key, s.default) for s in SETTINGS}
         self.imported = dict(data.get("imported") or {})
+        self.own = bool(data.get("own"))
 
     async def async_import(self) -> None:
         """Take each helper's current value (defaults where a helper is missing) and store them. Once only."""
@@ -166,17 +181,82 @@ class SettingsStore:
         self.needs_import = False
         await self._store.async_save(self._payload())
 
+    async def async_take_over(self) -> None:
+        """The cutover, once: a fresh import from the helpers, then these values are the source."""
+        if self.own:
+            return
+        await self.async_import()
+        self.own = True
+        await self._store.async_save(self._payload())
+        _LOGGER.info("Settings: taken over from the helpers (%d imported)", len(self.imported))
+
     def get(self, key: str) -> Any:
         return self.values.get(key, BY_KEY[key].default)
 
+    def helper_state(self, entity_id: str) -> str | None:
+        """Owned: a helper's entity id answered from here, as its state string; None when it is not a setting."""
+        s = BY_HELPER.get(entity_id)
+        if s is None:
+            return None
+        v = self.get(s.key)
+        if s.kind == "switch":
+            return "on" if v else "off"
+        return str(v)
+
     def _payload(self) -> dict[str, Any]:
-        return {"values": self.values, "imported": self.imported}
+        return {"values": self.values, "imported": self.imported, "own": self.own}
 
     def set(self, key: str, value: Any) -> None:
         self.values[key] = value
         self._store.async_delay_save(self._payload, 1)
+        if self.own:
+            self._push(BY_KEY[key], value)
+
+    # ---- owned: keep the helpers (while they exist) in step both ways
+    @callback
+    def start_sync(self) -> None:
+        if not self.own:
+            return
+        helpers = [h for h in BY_HELPER if self.hass.states.get(h) is not None]
+        for h in helpers:  # this side is the source: a helper that differs now is corrected
+            s = BY_HELPER[h]
+            if parse(s, self.hass.states.get(h).state) != self.get(s.key):
+                self._push(s, self.get(s.key))
+        if helpers:
+            self._unsub.append(async_track_state_change_event(self.hass, helpers, self._helper_changed))
+
+    @callback
+    def stop_sync(self) -> None:
+        while self._unsub:
+            self._unsub.pop()()
+
+    @callback
+    def _helper_changed(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        s = BY_HELPER[event.data["entity_id"]]
+        v = parse(s, None if new is None else new.state)
+        if v is None or v == self.get(s.key):
+            return
+        self.values[s.key] = v
+        self._store.async_delay_save(self._payload, 1)
+        _LOGGER.info("Settings: %s = %s (changed on %s)", s.key, v, s.helper)
+        async_dispatcher_send(self.hass, SIGNAL_SETTINGS)
+
+    def _push(self, s: Setting, value: Any) -> None:
+        st = self.hass.states.get(s.helper) if s.helper else None
+        if st is None or parse(s, st.state) == value:
+            return
+        domain = s.helper.split(".")[0]
+        if s.kind == "switch":
+            service, data = ("turn_on" if value else "turn_off"), {}
+        elif s.kind == "select":
+            service, data = "select_option", {"option": value}
+        else:
+            service, data = "set_value", {"value": value}
+        self.hass.async_create_task(self.hass.services.async_call(domain, service, {"entity_id": s.helper, **data}))
 
     async def async_flush(self) -> None:
         """Write now (unload): a reload creates a new store that would not see a pending delayed write."""
+        self.stop_sync()
         if not self.needs_import:
             await self._store.async_save(self._payload())

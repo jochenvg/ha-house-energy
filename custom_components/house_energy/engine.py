@@ -36,7 +36,7 @@ from .logic.emdata import IntervalAccounting
 from .logic.stack import StackInputs, build, consumption_w, tou_sign
 from .logic.tracker import PowerTracker
 from .registry import LoadRegistry
-from .settings import SettingsStore
+from .settings import BY_HELPER, SettingsStore
 
 _LOGGER = logging.getLogger(__name__)
 BALANCE_SRC = "balance:grid_to_battery"
@@ -62,6 +62,7 @@ class Engine:
         self._grants_written: dict[str, tuple | None] = {}
         self.settings = SettingsStore(hass)
         self.registry = LoadRegistry(hass, bool(options.get(c.OPT_REGISTRY)))
+        self.own_settings = bool(options.get(c.OPT_SETTINGS))  # see settings.py (the cutover)
         self.own_actions = bool(options.get(c.OPT_ACTIONS))  # device sequences here, not the YAML scripts
         self.actions = Actions(self)
         self.devices: dict[str, Device] = {}
@@ -91,16 +92,25 @@ class Engine:
         self._refresh_lock = asyncio.Lock()
 
     # ---- helpers
+    def _setting(self, entity_id: str) -> str | None:
+        return self.settings.helper_state(entity_id) if self.settings.own else None
+
     def num(self, entity_id: str, default: float | None = None) -> float | None:
+        if (v := self._setting(entity_id)) is not None:
+            try:
+                return float(v)
+            except ValueError:
+                return default
         return _num(self.hass.states.get(entity_id), default)
 
     def state(self, entity_id: str) -> str | None:
+        if (v := self._setting(entity_id)) is not None:
+            return v
         s = self.hass.states.get(entity_id)
         return None if s is None else s.state
 
     def is_state(self, entity_id: str, value: str) -> bool:
-        s = self.hass.states.get(entity_id)
-        return s is not None and s.state == value
+        return self.state(entity_id) == value
 
     def attrs(self, entity_id: str) -> dict:
         s = self.hass.states.get(entity_id)
@@ -186,6 +196,7 @@ class Engine:
     @callback
     def stop(self) -> None:
         self.registry.stop()
+        self.settings.stop_sync()
         while self._unsub:
             self._unsub.pop()()
 
@@ -375,6 +386,10 @@ class Engine:
         """Fire and forget (the device scripts take up to a minute; their outcome shows in the load's record)."""
         if domain == "script" and service in ACTIONS and self.own_actions:
             self.actions.run(service, data)
+            return
+        if self.settings.own and service == "set_value" and (s := BY_HELPER.get(data.get("entity_id"))) is not None:
+            self.settings.set(s.key, data["value"])  # the setting; the helper follows while it exists
+            async_dispatcher_send(self.hass, c.SIGNAL_SETTINGS)
             return
         self.hass.async_create_task(self.hass.services.async_call(domain, service, data, blocking=False))
 

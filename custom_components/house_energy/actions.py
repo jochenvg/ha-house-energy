@@ -123,8 +123,8 @@ class Actions:
         return cond()
 
     def _state(self, eid: str) -> str:
-        s = self.hass.states.get(eid)
-        return "unknown" if s is None else s.state
+        s = self.e.state(eid)  # a setting's helper is answered by the setting once they are owned
+        return "unknown" if s is None else s
 
     def _attr(self, eid: str, name: str) -> Any:
         s = self.hass.states.get(eid)

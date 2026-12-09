@@ -37,12 +37,14 @@
           "weather_entity": "Weather forecast",
           "live": "Live: act in place of the pyscript apps",
           "registry": "Own the load registry (sensor.load_state_*)",
-          "actions": "Run the device sequences here (not the YAML scripts)"
+          "actions": "Run the device sequences here (not the YAML scripts)",
+          "own_settings": "Use this integration's settings (not the YAML helpers)"
         },
         "data_description": {
           "live": "On: this integration writes the grants and requests, runs the device scripts and sets the battery charging (each controller still only acts while its act switch is on). Turn the pyscript apps comfort, pool, solar, allocator, energy_balance, supply_stack and pv_nowcast off first. Off: it only decides and compares (shadow).",
           "registry": "On: this integration keeps the loads' records and publishes sensor.load_state_<key> itself. First remove the template sensors from packages/load_state.yaml and their entity registry entries. Off: it mirrors the YAML sensors and checks its copy against them.",
-          "actions": "On: the safe start/stop sequences (ACs, pool pump, pool heat pump) run in this integration instead of the scripts load_start_climate, load_stop_climate and pool_*. The scripts stay for the YAML that still calls them."
+          "actions": "On: the safe start/stop sequences (ACs, pool pump, pool heat pump) run in this integration instead of the scripts load_start_climate, load_stop_climate and pool_*. The scripts stay for the YAML that still calls them.",
+          "own_settings": "On: the controllers read the switch, number and select entities of this integration. Turning it on imports the helpers' values once more; while the helpers exist they are kept in step both ways, so the dashboards keep working until they are retired."
         }
       },
       "meter": {
