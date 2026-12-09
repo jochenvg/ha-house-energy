@@ -221,6 +221,8 @@ class ComfortController(Controller):
                                      False))
             rooms[d.key] = {"temp": None if temp is None else round(temp, 2), "ac": ac_state, "by": by,
                             "want": mode is not None, "mode": mode, "setpoint": sp,
+                            "policy": req_policy if mode is not None else None,
+                            "sources": req_sources if mode is not None else None,
                             "grant": ls.grant.state if ls.grant else None, "reason": why, "action": act}
         local = self.local(now)
         tz = dt_util.get_default_time_zone()
