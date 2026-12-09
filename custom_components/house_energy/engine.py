@@ -172,9 +172,9 @@ class Engine:
             async_track_time_change(self.hass, self._correction_compute, hour=23, minute=49, second=30),
             async_track_time_change(self.hass, self._correction_compare, hour=23, minute=52, second=0),
         ]
+        self._nowcast_tick()  # first: live, the supply stack uses its estimate
         self._balance_tick()
         self._allocator_tick()
-        self._nowcast_tick()
         self.hass.async_create_task(self._controllers_tick())
 
     @callback
