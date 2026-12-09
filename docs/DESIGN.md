@@ -113,6 +113,10 @@ parameters; solar-only loads are planned into the hours where the model gives th
   every constant is a parameter. Unit-tested without Home Assistant.
 * **`engine.py`** reads states through roles/devices, runs the pure logic on timers and publishes results. It is the only
   place that knows about the state machine for reads.
+* **Running state** (engine `is_on`): the device's own entity says so. While that entity is unavailable (a cloud or Wi-Fi
+  link lost, not the load), a load with its own `power_sensor` counts as running when it reads above the parameter
+  `running_power_w` (set it above the meter's standby power); the day's run time of a timed load is rebuilt the same way
+  from the recorder. A shared meter is never used for this, and the overload protection keeps reading the entity states.
 * **Start classification** (engine): a load switching on keeps the owner the executor registered within 2 minutes, else is "automation" (the change has an automation context) or "manual"; switching off clears the owner.
 * **`loads.py`** holds one typed `LoadState` per device (bars, start, stop, request, grant, overload, owner). Everything
   writes by direct calls (`loads.set_start(...)`), not through events. `sensor.<device>_load_state` shows the record.

@@ -128,6 +128,8 @@ PARAMS: tuple[Param, ...] = (
     Param("command_retry_s", "timing", 180, 10, 3600, 10, "s", "A command for the same device is not repeated within this"),
     Param("battery_setting_interval_s", "timing", 840, 60, 3600, 60, "s", "The battery settings change at most this often"),
     Param("hysteresis_c", "timing", 0.5, 0.1, 5, 0.1, "deg", "Degrees past a target before a run starts or stops"),
+    Param("running_power_w", "timing", 50, 1, 5000, 1, "W",
+          "A load whose own entity is unavailable counts as running above this power (set above its standby power)"),
     Param("must_run_margin_h", "timing", 0.5, 0, 6, 0.25, "h", "A timed load must run when needed >= left - this"),
     # comfort
     Param("cooling_rate_default", "comfort", 0.009, 0.001, 0.1, 0.001, "1/h", "Room cooling rate until one is learned"),

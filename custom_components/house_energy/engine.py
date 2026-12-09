@@ -174,11 +174,16 @@ class Engine:
             if rd is not None and rd.role == "mains" and self.st(rd.entity) == "off":
                 return False
         s = self.hass.states.get(d.entity)
-        if s is None:
-            return False
+        if s is None or s.state in c.NOT_AVAILABLE:  # its integration is away: its own power reading tells
+            return self.draws_power(d)
         if s.domain == "climate":
             return s.state not in c.OFF_STATES
         return s.state == "on"
+
+    def draws_power(self, d: Device) -> bool:
+        """The load's own power sensor reads above `running_power_w` (a shared meter says nothing about one load)."""
+        w = self.num(d.power_sensor)
+        return w is not None and w > float(self.p.running_power_w)
 
     def unreachable(self, d: Device) -> bool:
         """The device's own entity is unavailable while the mains it needs (if any) is on: the integration behind it is

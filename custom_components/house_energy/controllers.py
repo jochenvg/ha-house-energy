@@ -295,6 +295,10 @@ class ScheduleController(Controller):
                 changes = await e.state_changes(d.entity, start_local, dt_util.utc_from_timestamp(now))
                 if changes is None:
                     continue
+                if d.power_sensor and any(st in NOT_AVAILABLE for _, st in changes):
+                    pch = await e.state_changes(d.power_sensor, start_local, dt_util.utc_from_timestamp(now))
+                    if pch is not None:
+                        changes = schedule.effective_changes(changes, pch, float(e.p.running_power_w))
                 closed, open_since = schedule.on_seconds(changes, start_local)
                 c = self.circ[d.key] = {"start": start_local, "at": now, "closed": closed,
                                         "open": None if open_since is None else open_since.timestamp()}
@@ -319,7 +323,7 @@ class ScheduleController(Controller):
                 r = ls.request
                 req = {"controller": self.name, "want": r.want, "mode": r.mode, "setpoint": r.setpoint,
                        "policy": r.policy, "ceiling": r.ceiling, "sources": r.sources, "reason": "device unavailable: no decision"}
-                out[d.key] = {"kind": "thermal", "on": False, "by": ls.start.by, "temperature": None, "samples": 0,
+                out[d.key] = {"kind": "thermal", "on": e.is_on(d), "by": ls.start.by, "temperature": None, "samples": 0,
                               "request": req, "grant": ls.grant.state if ls.grant else None, "action": None,
                               "ready": False, "granted": granted_now(ls.grant, now), "ours": False,
                               "srcs": r.sources or [], "ceiling": r.ceiling}
@@ -381,7 +385,8 @@ class ScheduleController(Controller):
         for d in self._kind("timed"):
             ls = e.loads.get(d.key)
             if e.unreachable(d):  # no decision while its integration is away
-                out[d.key] = {"kind": "timed", "on": False, "by": ls.start.by, "run_today_h": round(self.run_h.get(d.key, 0.0), 2),
+                out[d.key] = {"kind": "timed", "on": e.is_on(d), "by": ls.start.by,
+                              "run_today_h": round(self.run_h.get(d.key, 0.0), 2),
                               "minimum_h": s.num(f"{d.key}.minimum_run_h"), "hours_left_today": None, "must_run": False,
                               "request": {"want": ls.request.want, "reason": "device unavailable: no decision"},
                               "grant": ls.grant.state if ls.grant else None, "action": None}

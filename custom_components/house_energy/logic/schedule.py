@@ -27,6 +27,31 @@ def on_seconds(changes: Sequence[tuple[datetime, str]], start: datetime) -> tupl
     return total, on_since
 
 
+def effective_changes(entity: Sequence[tuple[datetime, str]], power: Sequence[tuple[datetime, str]],
+                      threshold: float) -> list[tuple[datetime, str]]:
+    """[(time, "on" | "off")] from the entity's history and its power sensor's history. While the entity is unavailable
+    or unknown the load counts as on when its power is above the threshold (its integration lost the link, not the load)."""
+    events = sorted([(t, 0, s) for t, s in entity] + [(t, 1, s) for t, s in power], key=lambda e: (e[0], e[1]))
+    state: str | None = None
+    watts: float | None = None
+    out: list[tuple[datetime, str]] = []
+    for t, kind, s in events:
+        if kind == 0:
+            state = s
+        else:
+            try:
+                watts = float(s)
+            except ValueError:
+                watts = None
+        if state is None:
+            continue
+        on = state == "on" or (state in ("unavailable", "unknown") and watts is not None and watts > threshold)
+        eff = "on" if on else "off"
+        if not out or out[-1][1] != eff:
+            out.append((t, eff))
+    return out
+
+
 def day_start_of(local: datetime, day_start_h: int) -> datetime:
     start = local.replace(hour=day_start_h, minute=0, second=0, microsecond=0)
     return start - timedelta(days=1) if local < start else start
