@@ -14,7 +14,7 @@ quarter-hour by price and priority, and the controllers that ask it for energy:
 | `custom_components/house_energy/` | The Home Assistant integration `house_energy` (being built; see Status). |
 | `custom_components/house_energy/logic/` | All control logic as plain Python with no Home Assistant imports. Each value is passed in as an argument. The integration and the tests both use this one copy. |
 | `ha/pyscript/` | The pyscript apps and modules **as deployed today** (the running system). |
-| `ha/packages/` | The Home Assistant packages they depend on: settings helpers, load state, device scripts with the pool interlock, overload protection, prices, occupancy. |
+| `ha/packages/` | Empty since 0.6.1: every package (settings helpers, load state, device scripts, overload protection, prices, occupancy) moved into the integration. The history keeps the YAML. |
 | `tests/logic/` | Unit tests for the logic. They pin the decisions agreed so far (hysteresis, merit order, must-run, interlock, charge sizing). |
 | `tests/component/` | The integration running in a test Home Assistant. |
 
@@ -100,6 +100,21 @@ pyscript controllers' requests until the switch-over.
   stopped, a remaining member was given the whole group's mean of the last interval (found in the load test of
   2026-12-08: bedroom 2 was counted at 933 Wh instead of about 350 Wh and denied).
 
+### No YAML left (version 0.6.1)
+
+Options under **Configure → House**:
+
+| Option | On |
+|---|---|
+| `own_prices` | `sensor.energy_price_grid_now`, `_grid_next_interval`, `_battery_delivered` and the battery cost model `sensor.battery_stored_energy_cost` (updated at each finished quarter-hour) |
+| `own_occupancy` | `binary_sensor.house_occupancy`: on while *House occupied (manual)* is on or an entity labelled `occupancy_source` changed in the last 24 h |
+| `overload` | `off` (YAML) / `shadow` (compares with the YAML, acts on nothing) / `live`: levels 1 and 2, blind, bar lifting, the grid-charge and Bedroom 4 mains owners; `sensor.overload_*`, `binary_sensor.overload_*`, status in `sensor.house_energy_overload` |
+
+The taken-over entities keep their entity ids; each is created only once its old template entry is removed from the
+entity registry. The YAML scripts became services: `house_energy.load_state_set`, `load_start`, `load_start_climate`,
+`load_stop_climate`, `pool_pump_start/stop`, `pool_heat_start/stop`. `house_energy.house_seed` sets the battery cost model
+and the last activity (the YAML template sensors were not restore entities, so a takeover has to be seeded).
+
 ### Next steps
 
 1. **Run in shadow for about a day.** When `intervals_agreeing` equals `intervals_compared` (apart from restarts), the
@@ -107,8 +122,7 @@ pyscript controllers' requests until the switch-over.
 2. **The controllers run in shadow (0.3) for a day**, then go live with the owner's approval (all at once or one by one).
    - Later each can become a config sub-entry with real entities (switches, numbers, selects) and an options flow.
    - Requests and grants are then passed in-process instead of through `sensor.load_state_*` attributes.
-3. **The YAML device scripts stay for now** (`load_start_climate`, `pool_*_start/stop` with the interlock), so that
-   manual use stays safe whoever calls them.
+3. The YAML device scripts are gone (0.6.1); the same sequences, interlock included, are the services above.
 
 ## Not in this repository
 
