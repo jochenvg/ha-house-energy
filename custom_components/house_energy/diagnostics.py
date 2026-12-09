@@ -18,7 +18,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: HouseEn
     name = {i: d.name for i, d in devs.items()}
     ok = not engine.device_errors
     return {
-        "options": {k: ("**redacted**" if k == OPT_DSN else v) for k, v in entry.options.items()},
+        "options": dict(entry.options),
+        "data": {k: ("**redacted**" if k == OPT_DSN else v) for k, v in entry.data.items()},
         "devices": {d.name: {**asdict(d),
                              "start_order": [name.get(i, i) for i in start_order(devs, i)] if ok else None,
                              "stop_order": [name.get(i, i) for i in stop_order(devs, i)] if ok else None}

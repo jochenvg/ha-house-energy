@@ -90,9 +90,10 @@ def fakes(monkeypatch):
     return state
 
 
-async def setup(hass: HomeAssistant, options: dict) -> MockConfigEntry:
+async def setup(hass: HomeAssistant, options: dict, dsn: str | None = None, minor_version: int = 2) -> MockConfigEntry:
     await hass.config.async_set_time_zone("Europe/Lisbon")
-    entry = MockConfigEntry(domain=c.DOMAIN, title="House energy", options=options)
+    entry = MockConfigEntry(domain=c.DOMAIN, title="House energy", options=options, data={c.OPT_DSN: dsn} if dsn else {},
+                            version=1, minor_version=minor_version)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -105,24 +106,39 @@ async def open_meter(hass: HomeAssistant, entry):
     return await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "meter"})
 
 
-async def test_options_flow_keeps_the_dsn_secret(hass: HomeAssistant) -> None:
+async def test_dsn_is_entry_data_set_by_reconfigure_and_never_shown(hass: HomeAssistant) -> None:
     entry = await setup(hass, {})
+    # logging cannot be turned on before a connection string is stored
     r = await open_meter(hass, entry)
     assert r["type"] is FlowResultType.FORM and r["description_placeholders"]["dsn_set"] == "no"
+    assert c.OPT_DSN not in str(r["data_schema"].schema)
     r = await hass.config_entries.options.async_configure(r["flow_id"], {
         c.OPT_EMDATA: False, c.OPT_HOST: "10.0.0.9", c.OPT_DEVICE_ID: "dev", c.OPT_LOGGING: True})
-    assert r["type"] is FlowResultType.FORM and r["errors"] == {c.OPT_DSN: "dsn_required"}
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {
-        c.OPT_EMDATA: False, c.OPT_HOST: "10.0.0.9", c.OPT_DEVICE_ID: "dev", c.OPT_LOGGING: True, c.OPT_DSN: DSN})
-    assert r["type"] is FlowResultType.CREATE_ENTRY and entry.options[c.OPT_DSN] == DSN
+    assert r["type"] is FlowResultType.FORM and r["errors"] == {c.OPT_LOGGING: "dsn_required"}
+    # Reconfigure stores it in the entry data, not the options
+    r = await entry.start_reconfigure_flow(hass)
+    assert r["type"] is FlowResultType.FORM and r["description_placeholders"]["dsn_set"] == "no"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {c.OPT_DSN: DSN})
+    assert r["type"] is FlowResultType.ABORT and r["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
-    # the form never shows the stored DSN; an empty answer keeps it
+    assert entry.data[c.OPT_DSN] == DSN and c.OPT_DSN not in entry.options
+    assert entry.runtime_data.dsn == DSN  # reloaded with it
+    # the form never shows it; an empty answer keeps it
+    r = await entry.start_reconfigure_flow(hass)
+    assert r["description_placeholders"]["dsn_set"] == "yes" and DSN not in str(r)
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    assert r["reason"] == "reconfigure_unchanged" and entry.data[c.OPT_DSN] == DSN
     r = await open_meter(hass, entry)
-    assert r["description_placeholders"]["dsn_set"] == "yes"
-    assert DSN not in str(r["data_schema"].schema) and "secret" not in str(r)
     r = await hass.config_entries.options.async_configure(r["flow_id"], {
-        c.OPT_EMDATA: False, c.OPT_HOST: "10.0.0.9", c.OPT_DEVICE_ID: "dev", c.OPT_LOGGING: True, c.OPT_DSN: ""})
-    assert entry.options[c.OPT_DSN] == DSN
+        c.OPT_EMDATA: False, c.OPT_HOST: "10.0.0.9", c.OPT_DEVICE_ID: "dev", c.OPT_LOGGING: True})
+    assert r["type"] is FlowResultType.CREATE_ENTRY and c.OPT_DSN not in entry.options
+
+
+async def test_migration_moves_the_dsn_out_of_the_options(hass: HomeAssistant) -> None:
+    entry = await setup(hass, {c.OPT_EMDATA: False, c.OPT_LOGGING: True, c.OPT_DSN: DSN}, minor_version=1)
+    assert entry.minor_version == 2
+    assert c.OPT_DSN not in entry.options and entry.options[c.OPT_LOGGING] is True
+    assert entry.data[c.OPT_DSN] == DSN and entry.runtime_data.dsn == DSN
 
 
 async def test_disabled_emdata_makes_no_connection_and_no_sensors(hass: HomeAssistant, fakes) -> None:
@@ -139,7 +155,7 @@ async def test_live_records_replay_logging_and_interval_close(hass: HomeAssistan
     hass.states.async_set("sensor.grid_shelly_energy_meter_power", "600")
     # the device holds minute 0 for the grid: the session-start replay must pick it up
     fakes["history"]["em1data:2"] = {t0: rec(8)}
-    entry = await setup(hass, {c.OPT_EMDATA: True, c.OPT_LOGGING: True, c.OPT_DSN: DSN, c.OPT_HOST: "10.0.0.9"})
+    entry = await setup(hass, {c.OPT_EMDATA: True, c.OPT_LOGGING: True, c.OPT_HOST: "10.0.0.9"}, dsn=DSN)
     for _ in range(100):  # the replay is a background task
         await asyncio.sleep(0)
         if not entry.runtime_data.emdata._replaying:
@@ -177,7 +193,7 @@ async def test_gapfill_stores_found_rows_and_marks_the_rest_missing(hass: HomeAs
     t0 = int(T0.timestamp())
     fakes["history"]["em1data:0"] = {t0 - 600: rec(1), t0 - 540: rec(2)}
     fakes["db"].gaps["em1data:0"] = [(t0 - 600, t0 - 420)]
-    entry = await setup(hass, {c.OPT_EMDATA: True, c.OPT_LOGGING: True, c.OPT_DSN: DSN})
+    entry = await setup(hass, {c.OPT_EMDATA: True, c.OPT_LOGGING: True}, dsn=DSN)
     ingest = entry.runtime_data.emdata
     ingest._pause = 0
     await ingest.gapfill_once()
