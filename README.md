@@ -70,3 +70,7 @@ python3 tools/gen_translations.py              # strings.json / translations fro
 | `docs/MIGRATION.md` | moving a 0.6.x installation to 1.0 |
 | `examples/` | installations as configuration data |
 | `tests/` | `logic/` (pure) and `component/` (against the Home Assistant test harness) |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
