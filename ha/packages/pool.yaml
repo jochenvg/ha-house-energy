@@ -330,54 +330,7 @@ script:
       - stop: "Done"
         response_variable: result
 
-automation:
-  # Moved from the UI (automation.pool_circulation_only_switch, id 1796447438671), now driven by input_boolean.pool_heating
-  # (inverted meaning, owner 2026-12-08). Heating resumes through the controller (it requests the heat pump).
-  - id: pool_circulation_only_switch_pkg
-    alias: "Pool heating switch"
-    description: >-
-      'Pool heating' OFF: heat pump stopped (verified) and its Shelly mains cut; pump and pH/ORP keep running
-      (circulation only). ON: heat pump mains restored when the heat pump is not barred (checked via script.load_start).
-    mode: restart
-    triggers:
-      - trigger: state
-        entity_id: input_boolean.pool_heating
-        to: "off"
-        id: circulation_only
-      - trigger: state
-        entity_id: input_boolean.pool_heating
-        to: "on"
-        id: heating_allowed
-    actions:
-      - choose:
-          - conditions:
-              - condition: trigger
-                id: circulation_only
-            sequence:
-              - action: script.pool_heat_stop
-                data:
-                  reason: "pool heating switched off"
-          - conditions:
-              - condition: trigger
-                id: heating_allowed
-            sequence:
-              - action: script.load_start
-                data:
-                  key: pool_heat_pump
-                  by: pool
-                  reason: "pool heating switched on"
-                  register: false
-                response_variable: hp_ok
-              - if:
-                  - condition: template
-                    value_template: "{{ hp_ok.allowed }}"
-                then:
-                  - action: switch.turn_on
-                    target:
-                      entity_id: switch.pool_heat_pump_mains
-                    continue_on_error: true
-                else:
-                  - action: logbook.log
-                    data:
-                      name: "Pool"
-                      message: "Heat pump mains left off: pool heat pump is barred ({{ hp_ok.bars }})."
+
+# The automation "Pool heating switch" (pool_circulation_only_switch_pkg) runs in the house_energy integration since
+# 2026-12-09 (options own_settings + actions): a change of 'Pool heating' (its switch or input_boolean.pool_heating)
+# OFF stops the heat pump (verified) and cuts its mains; ON restores the mains unless the heat pump is barred.

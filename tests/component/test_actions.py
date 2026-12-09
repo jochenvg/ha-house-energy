@@ -174,3 +174,36 @@ async def test_without_the_option_the_scripts_are_called(hass: HomeAssistant) ->
     entry.runtime_data.call("script", "load_stop_climate", {"key": "bedroom_1_ac", "by": "comfort"})
     await hass.async_block_till_done()
     assert len(calls) == 1
+
+
+async def test_pool_heating_setting_drives_the_heat_pump_mains(hass: HomeAssistant) -> None:
+    s = hass.states.async_set
+    s("input_boolean.pool_heating", "on")
+    s("climate.pool_heat_pump", "heat", {"hvac_modes": ["off", "heat"]})
+    s("sensor.pool_heat_pump_mains_power", "0.2")
+    s("switch.pool_heat_pump_mains", "on")
+    await hass.config.async_set_time_zone("Europe/Lisbon")
+    entry = MockConfigEntry(domain=DOMAIN, title="House energy", options={"actions": True, "own_settings": True})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    e = entry.runtime_data
+    devices(hass)
+
+    @callback
+    def boolean(call: ServiceCall) -> None:
+        s(call.data["entity_id"], "on" if call.service == "turn_on" else "off")
+    for svc in ("turn_on", "turn_off"):
+        hass.services.async_register("input_boolean", svc, boolean)
+
+    e.settings.set("pool_heating", False)  # the integration's switch: the helper follows, the heat pump stops
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("input_boolean.pool_heating").state == "off"
+    assert hass.states.get("climate.pool_heat_pump").state == "off"
+    assert hass.states.get("switch.pool_heat_pump_mains").state == "off"
+
+    s("input_boolean.pool_heating", "on")  # on the helper (dashboard): the mains comes back
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert e.settings.get("pool_heating") is True
+    assert hass.states.get("switch.pool_heat_pump_mains").state == "on"
+    assert [r["action"] for r in e.actions.recent][:2] == ["pool_heating_switch", "pool_heating_switch"]

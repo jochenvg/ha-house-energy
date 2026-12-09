@@ -64,6 +64,7 @@ class Engine:
         self.registry = LoadRegistry(hass, bool(options.get(c.OPT_REGISTRY)))
         self.own_settings = bool(options.get(c.OPT_SETTINGS))  # see settings.py (the cutover)
         self.own_actions = bool(options.get(c.OPT_ACTIONS))  # device sequences here, not the YAML scripts
+        self.settings.on_change.append(self._setting_changed)
         self.actions = Actions(self)
         self.devices: dict[str, Device] = {}
         self.device_errors: list[tuple[str, str]] = []
@@ -392,6 +393,11 @@ class Engine:
             async_dispatcher_send(self.hass, c.SIGNAL_SETTINGS)
             return
         self.hass.async_create_task(self.hass.services.async_call(domain, service, data, blocking=False))
+
+    def _setting_changed(self, key: str, value: Any) -> None:
+        """Owned settings with a device side (formerly YAML automations on the helpers)."""
+        if key == "pool_heating" and self.own_actions:
+            self.actions.run("pool_heating_switch", {"on": bool(value)})
 
     def acting(self, controller: str) -> bool:
         """Live, and the controller's main switch and act switch are on."""

@@ -161,6 +161,7 @@ class SettingsStore:
         self.needs_import = False
         self.own = False  # the cutover: the source of the controllers (stored, so a restart does not re-import)
         self._unsub: list[Callable[[], None]] = []
+        self.on_change: list[Callable[[str, Any], None]] = []  # owned: (key, value) after a change on either side
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
@@ -211,6 +212,14 @@ class SettingsStore:
         self._store.async_delay_save(self._payload, 1)
         if self.own:
             self._push(BY_KEY[key], value)
+            self._changed(key, value)
+
+    def _changed(self, key: str, value: Any) -> None:
+        for cb in self.on_change:
+            try:
+                cb(key, value)
+            except Exception:
+                _LOGGER.exception("Settings: change of %s not handled", key)
 
     # ---- owned: keep the helpers (while they exist) in step both ways
     @callback
@@ -241,6 +250,7 @@ class SettingsStore:
         self._store.async_delay_save(self._payload, 1)
         _LOGGER.info("Settings: %s = %s (changed on %s)", s.key, v, s.helper)
         async_dispatcher_send(self.hass, SIGNAL_SETTINGS)
+        self._changed(s.key, v)
 
     def _push(self, s: Setting, value: Any) -> None:
         st = self.hass.states.get(s.helper) if s.helper else None

@@ -48,7 +48,7 @@ HP_POWER = "sensor.pool_heat_pump_mains_power"
 POOL_HEATING = "input_boolean.pool_heating"
 
 ACTIONS = ("load_start_climate", "load_stop_climate", "pool_pump_start", "pool_pump_stop", "pool_heat_start",
-           "pool_heat_stop")
+           "pool_heat_stop", "pool_heating_switch")
 
 
 def _f(v: Any, default: float | None = None) -> float | None:
@@ -308,6 +308,29 @@ class Actions:
                                                 "verified": ok}}, "pool")
         result = {"ok": ok, "reason": "ok" if ok else "still drawing power"}
         await self._log("Pool", f"Heat pump stop ({reason}): {result['reason']}")
+        return result
+
+    async def pool_heating_switch(self, on: bool) -> dict:
+        """The 'Pool heating' setting changed (formerly the automation pool_circulation_only_switch_pkg). Off: the heat
+        pump is stopped (verified) and its mains cut, the pump keeps circulating. On: the mains is restored unless the
+        heat pump is barred; heating itself resumes through the controller. A change while this runs is not queued
+        (run() de-duplicates): the setting is read again at the end and the sequence repeated for the newer value."""
+        for _ in range(3):
+            if not on:
+                async with self._locks.setdefault("pool_heat_stop", asyncio.Lock()):
+                    result = await self.pool_heat_stop("pool heating switched off")
+            else:
+                g = self.gate("pool_heat_pump", "pool", "pool heating switched on", register=False)
+                if g["allowed"]:
+                    await self._call("switch", "turn_on", {"entity_id": HP_MAINS})
+                    result = {"ok": True, "reason": "heat pump mains on"}
+                else:
+                    await self._log("Pool", f"Heat pump mains left off: pool heat pump is barred ({g.get('bars')}).")
+                    result = self._refused(g)
+            now_on = self._state(POOL_HEATING) == "on"
+            if now_on == on:
+                return result
+            on = now_on
         return result
 
     async def pool_pump_stop(self, reason: str = "") -> dict:
