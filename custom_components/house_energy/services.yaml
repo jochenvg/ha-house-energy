@@ -36,3 +36,8 @@ pool_heat_start:
 pool_heat_stop:
   fields:
     reason: {selector: {text: {}}}
+house_seed:
+  fields:
+    cost: {selector: {object: {}}}
+    last_activity: {selector: {text: {}}}
+    last_activity_entity: {selector: {text: {}}}

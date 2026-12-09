@@ -139,6 +139,18 @@ class House:
             self.cost = attrs
             self._save()
 
+    def seed(self, cost: dict | None = None, activity: dict | None = None) -> None:
+        """Set the cost model and/or the last activity explicitly (service house_energy.house_seed)."""
+        if cost:
+            self.cost = {k: v for k, v in cost.items() if k not in ("friendly_name", "unit_of_measurement")}
+            _LOGGER.warning("Prices: battery cost model seeded (avg %s)", self.cost.get("avg_cost"))
+        if activity and activity.get("last_activity"):
+            self.activity = {"last_activity": str(activity["last_activity"]),
+                             "last_activity_entity": str(activity.get("last_activity_entity") or "")}
+            _LOGGER.warning("Occupancy: last activity seeded (%s)", self.activity["last_activity"])
+        self._save()
+        self._changed()
+
     def seed_cost(self, attrs: dict) -> None:
         """The restored state of sensor.battery_stored_energy_cost (the YAML's, same entity id) when nothing is stored."""
         if not self.cost and attrs.get("updated_at"):

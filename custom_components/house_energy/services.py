@@ -1,6 +1,7 @@
 """Services replacing the YAML scripts (packages/load_state.yaml, load_start.yaml, load_climate.yaml, pool.yaml):
 house_energy.load_state_set, load_start, load_start_climate, load_stop_climate, pool_pump_start, pool_pump_stop,
-pool_heat_start, pool_heat_stop. Each waits for the sequence and returns its result."""
+pool_heat_start, pool_heat_stop; and house_seed (set the battery cost model / last activity).
+Each waits for the sequence and returns its result."""
 
 from __future__ import annotations
 
@@ -67,6 +68,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _known(e, call.data["key"])
         return await _locked(e, "load_stop_climate", **dict(call.data))
 
+    async def house_seed(call: ServiceCall) -> None:
+        e = _engine(hass)
+        activity = {"last_activity": call.data["last_activity"],
+                    "last_activity_entity": call.data.get("last_activity_entity", "")} \
+            if call.data.get("last_activity") else None
+        e.house.seed(call.data.get("cost"), activity)
+
     def pool(name: str):  # noqa: ANN202
         async def handler(call: ServiceCall) -> ServiceResponse:
             return await _locked(_engine(hass), name, **dict(call.data))
@@ -86,6 +94,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "load_stop_climate", load_stop_climate, vol.Schema({
         KEY: cv.string, vol.Required("by"): cv.string, vol.Optional("reason", default=""): cv.string,
         vol.Optional("force", default=False): cv.boolean}), supports_response=opt)
+    hass.services.async_register(DOMAIN, "house_seed", house_seed, vol.Schema({
+        vol.Optional("cost"): dict, vol.Optional("last_activity"): cv.string,
+        vol.Optional("last_activity_entity"): cv.string}))
     reason = {vol.Optional("reason"): cv.string}
     hass.services.async_register(DOMAIN, "pool_pump_start", pool("pool_pump_start"), vol.Schema(reason),
                                  supports_response=opt)

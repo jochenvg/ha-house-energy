@@ -115,3 +115,15 @@ async def test_links_check_and_services(hass: HomeAssistant, hass_storage) -> No
                                        blocking=True, return_response=True)
     assert r == {"allowed": True, "bars": []}
     assert e.registry.data("pool_pump")["start"]["by"] == "test"
+
+
+async def test_house_seed_service(hass: HomeAssistant) -> None:
+    prices(hass)
+    e = await start(hass, own_prices=True, own_occupancy=True)
+    old = (dt_util.now() - timedelta(hours=30)).isoformat()
+    await hass.services.async_call(DOMAIN, "house_seed", {"cost": {"avg_cost": 0.1124, "stored_kwh": 3.98},
+                                                          "last_activity": old}, blocking=True)
+    await hass.async_block_till_done()
+    assert e.house.cost["avg_cost"] == 0.1124
+    assert float(hass.states.get(COST).state) == 0.1124
+    assert hass.states.get("binary_sensor.house_occupancy").state == "off"
