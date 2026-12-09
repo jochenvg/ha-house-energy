@@ -8,12 +8,13 @@
 #   It also refuses (allowed: false, manual: true) while the load is RUNNING as a manual load: automations never take
 #   over a manual run; it stays manual until the device is switched off (by the user or by the shedder).
 #
-# automation.load_start_classifier
+# The start classifier (formerly automation.load_start_classifier) runs in the house_energy integration since
+# 2026-12-09 (load registry, owner mode); same rules:
 #   When a load's control entity goes off -> on it sets start.by: a registration by an automation within the last
 #   2 minutes keeps that owner; otherwise 'automation' if the change carries an automation context (parent_id),
 #   otherwise 'manual' (HA user, IR remote, wall button, device-side change). On -> off sets start.by to null.
 #   Battery grid charging is not classified (automation-started by definition).
-#   The trigger list is static: if a control entity is renamed, update it here (the links themselves are relinked).
+#   It follows links.control of each record, so a renamed control entity needs no change.
 
 script:
   load_start:
@@ -102,74 +103,3 @@ script:
             bars: []
       - stop: "Allowed"
         response_variable: result
-
-automation:
-  - id: load_start_classifier
-    alias: "Load start classifier"
-    description: >-
-      Sets start.by on sensor.load_state_<key> when a managed load's control entity switches on (registered
-      automation within 2 min, else 'automation' if an automation context caused it, else 'manual') and clears it
-      when the load switches off. Writes only through script.load_state_set. Never commands devices.
-    mode: queued
-    max: 20
-    triggers:
-      - trigger: state
-        entity_id:
-          - climate.bedroom_1_ac
-          - climate.bedroom_2_ac
-          - climate.bedroom_3_ac
-          - climate.bedroom_4_ac
-          - climate.lounge_1_ac
-          - climate.pool_heat_pump
-          - switch.back_garden_pool_pump_power
-        not_from:
-          - unavailable
-          - unknown
-        not_to:
-          - unavailable
-          - unknown
-    variables:
-      ent: "{{ trigger.entity_id }}"
-      was_on: "{{ trigger.from_state.state != 'off' }}"
-      now_on: "{{ trigger.to_state.state != 'off' }}"
-      load_key: >-
-        {% set ns = namespace(k='') %}
-        {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
-          {% if ((s.attributes.get('data') or {}).get('links') or {}).get('control') == ent %}{% set ns.k = s.attributes.get('key') %}{% endif %}
-        {% endfor %}
-        {{ ns.k }}
-    conditions:
-      - condition: template
-        value_template: "{{ load_key != '' and was_on != now_on }}"
-    actions:
-      - choose:
-          - conditions:
-              - condition: template
-                value_template: "{{ now_on }}"
-            sequence:
-              - variables:
-                  start: "{{ (state_attr('sensor.load_state_' ~ load_key, 'data') or {}).get('start') or {} }}"
-                  registered: >-
-                    {{ start.get('by') not in [none, '', 'manual', 'automation']
-                       and start.get('at') is not none
-                       and (now() - as_datetime(start.get('at'))).total_seconds() < 120 }}
-                  ctx_auto: "{{ trigger.to_state.context.parent_id is not none }}"
-                  new_by: "{{ start.get('by') if registered else ('automation' if ctx_auto else 'manual') }}"
-              - action: script.load_state_set
-                data:
-                  key: "{{ load_key }}"
-                  patch: >-
-                    {% if registered %}
-                      {{ {'start': {'by': new_by, 'on_at': now().isoformat()}} }}
-                    {% else %}
-                      {{ {'start': {'by': new_by, 'at': now().isoformat(), 'on_at': now().isoformat(),
-                          'reason': 'classified: ' ~ ('automation context' if ctx_auto else 'no registration, no automation context')}} }}
-                    {% endif %}
-          - conditions:
-              - condition: template
-                value_template: "{{ not now_on }}"
-            sequence:
-              - action: script.load_state_set
-                data:
-                  key: "{{ load_key }}"
-                  patch: "{{ {'start': {'by': none, 'off_at': now().isoformat()}} }}"

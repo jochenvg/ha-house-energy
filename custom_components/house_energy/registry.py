@@ -12,6 +12,12 @@ Two modes (option "registry"):
 - owner: the template sensors are gone and this integration publishes sensor.load_state_<key> itself (unique id
   load_state_<key>, the same entity ids), from its own store. A key whose entity id still belongs to another integration
   stays mirrored (repairs issue).
+
+Owner, it also does what packages/load_start.yaml and load_state.yaml did around the records:
+- start classifier: when a load's control entity goes off -> on, start.by becomes the automation that registered the
+  start within the last 2 minutes, else "automation" when the change carries an automation context (parent_id), else
+  "manual"; on -> off clears start.by (records off_at). Battery grid charging is not classified.
+- relink: when an entity is renamed, every link pointing at the old entity id is pointed at the new one.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
+from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -33,6 +40,8 @@ from . import const as c
 
 _LOGGER = logging.getLogger(__name__)
 SAVE_DELAY_S = 10
+REGISTERED_S = 120  # a start registered this recently keeps its owner when the load switches on
+UNCLASSIFIED = ("battery_grid_charge",)  # automation-started by definition
 
 NAMES = {"bedroom_1_ac": "Bedroom 1 AC", "bedroom_2_ac": "Bedroom 2 AC", "bedroom_3_ac": "Bedroom 3 AC",
          "bedroom_4_ac": "Bedroom 4 AC", "lounge_1_ac": "Lounge 1 AC", "pool_heat_pump": "Pool Heat Pump",
@@ -70,6 +79,7 @@ class LoadRegistry:
         self._listeners: dict[str, Callable[[], None]] = {}
         self._history: dict[str, deque] = {}  # key -> the last writes (nonce, patch, data after): the YAML lags behind
         self._unsub: list[Callable[[], None]] = []
+        self._controls: dict[str, str] | None = None  # control entity id -> key (owned keys), rebuilt after writes
 
     # ---- lifecycle
     async def async_load(self) -> None:
@@ -94,6 +104,9 @@ class LoadRegistry:
         else:
             ir.async_delete_issue(self.hass, c.DOMAIN, "registry_foreign")
         self._unsub.append(self.hass.bus.async_listen(c.LOAD_STATE_EVENT, self._event))
+        if self.owned:
+            self._unsub.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._control_changed))
+            self._unsub.append(self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._renamed))
 
     @callback
     def start(self) -> None:
@@ -165,6 +178,7 @@ class LoadRegistry:
         if key not in self.owned:
             self._history.setdefault(key, deque(maxlen=20)).append((nonce, copy.deepcopy(patch), copy.deepcopy(data)))
         self.applied += 1
+        self._controls = None
         self._save()
         if (update := self._listeners.get(key)) is not None:
             update()
@@ -197,3 +211,63 @@ class LoadRegistry:
             data = merge(data, patch)
         self.records[key] = {"data": data, "last_nonce": later[-1][0] if later else nonce, "updated": new.state}
         self._save()
+
+    # ---- owner: the start classifier and the relink
+    def _write(self, key: str, patch: dict, who: str) -> None:
+        self.hass.bus.async_fire(c.LOAD_STATE_EVENT, {"key": key, "patch": patch,
+                                                      "nonce": f"{who}-{key}-{dt_util.utcnow().timestamp()}"})
+
+    def key_of_control(self, entity_id: str) -> str | None:
+        if self._controls is None:
+            self._controls = {}
+            for k in sorted(self.owned):
+                ctrl = (self.data(k).get("links") or {}).get("control")
+                if k not in UNCLASSIFIED and ctrl:
+                    self._controls[ctrl] = k
+        return self._controls.get(entity_id)
+
+    @callback
+    def _control_changed(self, event: Event[EventStateChangedData]) -> None:
+        if self.key_of_control(event.data["entity_id"]) is None:
+            return
+        old, new = event.data["old_state"], event.data["new_state"]
+        if old is None or new is None or old.state == new.state:
+            return
+        bad = ("unavailable", "unknown")
+        if old.state in bad or new.state in bad:
+            return
+        was_on, now_on = old.state != "off", new.state != "off"
+        if was_on == now_on:
+            return
+        key = self.key_of_control(event.data["entity_id"])
+        if key is None:
+            return
+        now = dt_util.now()
+        if not now_on:
+            self._write(key, {"start": {"by": None, "off_at": now.isoformat()}}, "classifier")
+            return
+        start = self.data(key).get("start") or {}
+        at = dt_util.parse_datetime(str(start.get("at") or ""))
+        registered = start.get("by") not in (None, "", "manual", "automation") and at is not None \
+            and (now - at).total_seconds() < REGISTERED_S
+        if registered:
+            patch = {"start": {"by": start.get("by"), "on_at": now.isoformat()}}
+        else:
+            auto = new.context.parent_id is not None
+            patch = {"start": {"by": "automation" if auto else "manual", "at": now.isoformat(), "on_at": now.isoformat(),
+                               "reason": "classified: " + ("automation context" if auto
+                                                           else "no registration, no automation context")}}
+        _LOGGER.info("Load %s switched on: started by %s", key, patch["start"]["by"])
+        self._write(key, patch, "classifier")
+
+    @callback
+    def _renamed(self, event: Event) -> None:
+        old, new = event.data.get("old_entity_id"), event.data.get("entity_id")
+        if event.data.get("action") != "update" or not old or old == new:
+            return
+        for k in self.owned:
+            links = self.data(k).get("links") or {}
+            moved = {role: new for role, eid in links.items() if eid == old}
+            if moved:
+                _LOGGER.info("Load %s: links %s renamed %s -> %s", k, sorted(moved), old, new)
+                self._write(k, {"links": moved}, "relink")

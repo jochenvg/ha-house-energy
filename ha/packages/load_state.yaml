@@ -1,6 +1,6 @@
 # Load ownership state (see PLAN.md, "Load ownership state mechanism"). The records themselves are kept by the
-# house_energy integration since 2026-12-09 (sensor.load_state_<key>); this package keeps the writer script, the
-# relink automation and the links health check.
+# house_energy integration since 2026-12-09 (sensor.load_state_<key>), and so is the relink on entity rename; this
+# package keeps the writer script and the links health check.
 # Write ONLY through script.load_state_set (fires event load_state_set, data {key, patch: {...}, nonce: <unique>}; each sensor reacts only to its own key).
 # `last_nonce` lets the writer verify its own write landed.
 # `data` is deep-merged with each patch (null clears a field); it survives restarts (restored).
@@ -34,7 +34,7 @@ template:
   # The per-load sensors (sensor.load_state_<key>) moved into the house_energy integration on 2026-12-09 (option
   # 'registry'): it applies the load_state_set events and publishes the same entity ids and attributes.
 
-# Writer and relink automation (moved from the UI storage 2026-12-07; same entity ids).
+# Writer (moved from the UI storage 2026-12-07; same entity id).
 script:
   load_state_set:
     alias: "Load state set"
@@ -83,41 +83,3 @@ script:
           - stop: "Write did not land: sensor did not store this write's nonce within 5 s"
             error: true
 
-automation:
-  - id: "1796636178168"
-    alias: "Load state: relink on entity rename"
-    description: >-
-      When any entity is renamed (entity_registry_updated with old_entity_id), update every sensor.load_state_*
-      link that pointed at the old entity_id to the new one, via script.load_state_set.
-    mode: queued
-    max: 10
-    triggers:
-      - trigger: event
-        event_type: entity_registry_updated
-        event_data:
-          action: update
-    conditions:
-      - condition: template
-        value_template: >-
-          {{ trigger.event.data.old_entity_id is defined
-             and trigger.event.data.old_entity_id != trigger.event.data.entity_id }}
-    variables:
-      old: "{{ trigger.event.data.old_entity_id }}"
-      new: "{{ trigger.event.data.entity_id }}"
-      hits: >-
-        {% set ns = namespace(items=[]) %}
-        {% for s in states.sensor if s.entity_id.startswith('sensor.load_state_') %}
-          {% set links = (s.attributes.get('data') or {}).get('links', {}) %}
-          {% set p = namespace(d={}) %}
-          {% for role, eid in links.items() if eid == old %}{% set p.d = p.d | combine({role: new}) %}{% endfor %}
-          {% if p.d %}{% set ns.items = ns.items + [{'key': s.attributes.get('key'), 'patch': {'links': p.d}}] %}{% endif %}
-        {% endfor %}
-        {{ ns.items }}
-    actions:
-      - repeat:
-          for_each: "{{ hits }}"
-          sequence:
-            - action: script.load_state_set
-              data:
-                key: "{{ repeat.item.key }}"
-                patch: "{{ repeat.item.patch }}"

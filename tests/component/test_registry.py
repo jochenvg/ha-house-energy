@@ -106,3 +106,38 @@ async def test_owner_refused_while_the_template_entity_exists(hass: HomeAssistan
     assert reg.mode == "partly owner" and "pool_pump" not in reg.owned
     assert reg.foreign == ["sensor.load_state_pool_pump"]
     assert hass.states.get("sensor.house_energy_load_registry").attributes["foreign"] == ["sensor.load_state_pool_pump"]
+
+
+async def test_owner_classifies_starts_and_relinks(hass: HomeAssistant, hass_storage) -> None:
+    from datetime import timedelta
+
+    from homeassistant.core import Context
+    from homeassistant.util import dt as dt_util
+    recent = (dt_util.now() - timedelta(seconds=30)).isoformat()
+    hass_storage["house_energy.loads"] = {"version": 1, "key": "house_energy.loads", "data": {"records": {
+        "pool_pump": {"data": {**PUMP, "start": {"by": "pool", "at": recent}}, "last_nonce": "", "updated": "x"},
+        "bedroom_1_ac": {"data": {"links": {"control": "climate.b1"}, "start": {"by": None}}, "last_nonce": "",
+                         "updated": "x"}}}}
+    hass.states.async_set("switch.pump", "off")
+    hass.states.async_set("climate.b1", "off")
+    entry = await start(hass, registry=True)
+    reg = entry.runtime_data.registry
+    hass.states.async_set("switch.pump", "on")  # registered 30 s ago by pool: stays pool
+    hass.states.async_set("climate.b1", "heat")  # no registration, no automation context: manual
+    await hass.async_block_till_done()
+    assert reg.data("pool_pump")["start"]["by"] == "pool" and "on_at" in reg.data("pool_pump")["start"]
+    assert reg.data("bedroom_1_ac")["start"]["by"] == "manual"
+    hass.states.async_set("climate.b1", "off")
+    await hass.async_block_till_done()
+    assert reg.data("bedroom_1_ac")["start"]["by"] is None and "off_at" in reg.data("bedroom_1_ac")["start"]
+    hass.states.async_set("climate.b1", "cool", context=Context(parent_id="auto"))
+    await hass.async_block_till_done()
+    assert reg.data("bedroom_1_ac")["start"]["by"] == "automation"
+    hass.states.async_set("climate.b1", "heat")  # on -> on: nothing
+    await hass.async_block_till_done()
+    assert reg.data("bedroom_1_ac")["start"]["by"] == "automation"
+
+    hass.bus.async_fire(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "update", "entity_id": "sensor.pump_p2",
+                                                           "old_entity_id": "sensor.pump_power"})
+    await hass.async_block_till_done()
+    assert reg.data("pool_pump")["links"] == {"control": "switch.pump", "power": "sensor.pump_p2"}
