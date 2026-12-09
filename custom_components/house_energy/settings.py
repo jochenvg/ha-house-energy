@@ -62,6 +62,10 @@ SETTINGS: tuple[Setting, ...] = (
     _sw("comfort_enabled", "input_boolean.comfort_controller_enabled", True, "mdi:home-thermometer"),
     _sw("pool_enabled", "input_boolean.pool_controller_enabled", True, "mdi:pool"),
     _sw("solar_enabled", "input_boolean.solar_controller_enabled", True, "mdi:solar-power"),
+    _sw("comfort_act", "input_boolean.comfort_controller_act", True, "mdi:thermostat-auto"),
+    _sw("pool_act", "input_boolean.pool_controller_act", True, "mdi:pool"),
+    _sw("solar_act", "input_boolean.solar_controller_act", True, "mdi:battery-charging-high"),
+    _sw("allocator_enforce", "input_boolean.energy_allocator_enforce", True, "mdi:scale-balance"),
     # comfort
     _sw("comfort_occupied_heating", "input_boolean.comfort_occupied_heating", True, "mdi:fire"),
     _sw("comfort_occupied_cooling", "input_boolean.comfort_occupied_cooling", True, "mdi:snowflake"),
@@ -109,6 +113,9 @@ BY_KEY = {s.key: s for s in SETTINGS}
 BY_HELPER = {s.helper: s for s in SETTINGS if s.helper}
 NAMES = {
     "comfort_enabled": "Comfort control", "pool_enabled": "Pool control", "solar_enabled": "Solar control",
+    "comfort_act": "Comfort: command the ACs (off = shadow)", "pool_act": "Pool: command the pump and heat pump (off = shadow)",
+    "solar_act": "Solar: set the battery grid-charge target (off = shadow)",
+    "allocator_enforce": "Energy allocator: enforce (off = shadow)",
     "comfort_occupied_heating": "Comfort occupied: heating", "comfort_occupied_cooling": "Comfort occupied: cooling",
     "comfort_vacant_heating": "Comfort vacant: heating", "comfort_vacant_cooling": "Comfort vacant: cooling",
     "comfort_banking": "Comfort vacant: solar banking",
@@ -159,6 +166,7 @@ class SettingsStore:
         self.values: dict[str, Any] = {}
         self.imported: dict[str, str] = {}  # key -> helper it was imported from (diagnostics)
         self.needs_import = False
+        self.missing: list[str] = []
         self.own = False  # the cutover: the source of the controllers (stored, so a restart does not re-import)
         self._unsub: list[Callable[[], None]] = []
         self.on_change: list[Callable[[str, Any], None]] = []  # owned: (key, value) after a change on either side
@@ -167,7 +175,9 @@ class SettingsStore:
         data = await self._store.async_load()
         self.needs_import = data is None  # imported once Home Assistant has started and the helpers have their states
         data = data or {}
-        self.values = {s.key: (data.get("values") or {}).get(s.key, s.default) for s in SETTINGS}
+        stored = data.get("values") or {}
+        self.missing = [s.key for s in SETTINGS if s.key not in stored]  # settings added since: imported on their own
+        self.values = {s.key: stored.get(s.key, s.default) for s in SETTINGS}
         self.imported = dict(data.get("imported") or {})
         self.own = bool(data.get("own"))
 
@@ -185,11 +195,28 @@ class SettingsStore:
     async def async_take_over(self) -> None:
         """The cutover, once: a fresh import from the helpers, then these values are the source."""
         if self.own:
+            await self._import_missing()
             return
         await self.async_import()
         self.own = True
         await self._store.async_save(self._payload())
         _LOGGER.info("Settings: taken over from the helpers (%d imported)", len(self.imported))
+
+    async def _import_missing(self) -> None:
+        """Owned, and a release added settings: those (only) are imported from their helpers."""
+        done = []
+        for key in self.missing:
+            s = BY_KEY[key]
+            st = self.hass.states.get(s.helper) if s.helper else None
+            v = parse(s, None if st is None else st.state)
+            if v is not None:
+                self.values[key] = v
+                self.imported[key] = s.helper  # type: ignore[assignment]
+                done.append(key)
+        self.missing = []
+        if done:
+            await self._store.async_save(self._payload())
+            _LOGGER.info("Settings: new settings imported from their helpers: %s", ", ".join(done))
 
     def get(self, key: str) -> Any:
         return self.values.get(key, BY_KEY[key].default)
