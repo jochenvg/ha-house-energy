@@ -4,11 +4,11 @@ from logic.devices import Device, blocked, cycle, dependents, describe, extra_po
 def pool() -> dict[str, Device]:
     ds = [
         Device("pump_mains", "Pump mains", "pump_mains", "mains", "switch.pm", mains_policy="keep_on"),
-        Device("pump", "Pump", "pump", "load", "switch.p", controller="pool", power_w=790, requires=("pump_mains",),
+        Device("pump", "Pump", "pump", "load", "switch.p", kind="timed", power_w=790, requires=("pump_mains",),
                ready_after_s=120),
         Device("ph", "pH/ORP", "ph", "follower", "switch.ph", follows="pump", power_w=10),
         Device("hp_mains", "HP mains", "hp_mains", "mains", "switch.hm", mains_policy="while_allowed"),
-        Device("hp", "Heat pump", "hp", "load", "climate.hp", controller="pool", power_w=1800, requires=("pump", "hp_mains")),
+        Device("hp", "Heat pump", "hp", "load", "climate.hp", kind="thermal", power_w=1800, requires=("pump", "hp_mains")),
     ]
     return {d.id: d for d in ds}
 
@@ -53,19 +53,19 @@ def test_validation_errors():
     d["ph"] = Device("ph", "pH/ORP", "ph", "follower", "switch.ph", follows="hp_mains")
     assert ("ph", "leader_is_mains") in validate(d)
     d = pool()
-    d["x"] = Device("x", "X", "x", "load", "switch.p", controller="pool", requires=("gone",))
+    d["x"] = Device("x", "X", "x", "load", "switch.p", kind="timed", requires=("gone",))
     errs = validate(d)
     assert ("x", "duplicate_entity") in errs and ("x", "unknown_requirement") in errs
     d = pool()
     d["m"] = Device("m", "M", "m", "mains", "switch.m")
     d["l"] = Device("l", "L", "l", "load", "switch.l")
-    assert {("m", "mains_needs_policy"), ("l", "load_needs_controller")} <= set(validate(d))
+    assert {("m", "mains_needs_policy"), ("l", "load_needs_kind")} <= set(validate(d))
 
 
 def test_from_data_normalises():
-    d = Device.from_data("abc", {"key": "pump", "name": "Pump", "role": "load", "entity": "switch.p", "priority": 7.0,
+    d = Device.from_data("abc", {"key": "pump", "name": "Pump", "role": "load", "entity": "switch.p", "shed_step": 7.0,
                                  "requires": ["m"], "power_sensor": "", "presets": None, "unknown": 1})
-    assert d.priority == 7 and d.requires == ("m",) and d.power_sensor is None and d.presets == {}
+    assert d.shed_step == 7 and d.requires == ("m",) and d.power_sensor is None and d.presets == {}
 
 
 def test_describe_names_the_graph():

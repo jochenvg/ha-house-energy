@@ -1,4 +1,4 @@
-"""Shelly Pro 3EM EMData over the device's WebSocket (pyscript: apps/shelly_ingest.py).
+"""Shelly Pro 3EM EMData over the device's WebSocket.
 
 - Live NotifyEvent minute records -> the quarter-hour accounting (logic.emdata.IntervalAccounting) and, with logging on,
   the database.
@@ -34,7 +34,6 @@ from .logic.emdata import (
 
 _LOGGER = logging.getLogger(__name__)
 
-COMPONENTS = ["em1data:0", "em1data:1", "em1data:2"]
 RPC_TIMEOUT = 60
 GAPFILL_LOOKBACK = 90 * 86400
 GAPFILL_INTERVAL = 3600
@@ -55,12 +54,14 @@ def _is_connection_error(e: BaseException) -> bool:
 class EmDataIngest:
     def __init__(self, hass: HomeAssistant, host: str, device_id: str, accounting: IntervalAccounting,
                  db: Database | None, on_change: Callable[[], None], device_factory: DeviceFactory | None = None,
-                 gapfill_first_delay: float = GAPFILL_FIRST_DELAY, pause: float = PAUSE) -> None:
+                 gapfill_first_delay: float = GAPFILL_FIRST_DELAY, pause: float = PAUSE,
+                 live_power: dict[str, str] | None = None) -> None:
         self.hass = hass
         self.host = host
         self.device_id = device_id
         self.accounting = accounting
         self.db = db
+        self.live_power = live_power or {}  # channel name -> power sensor that bridges the current minute
         self._on_change = on_change
         self._factory = device_factory or self._aioshelly_device
         self._gapfill_first_delay = gapfill_first_delay
@@ -227,7 +228,7 @@ class EmDataIngest:
             start = (now // INTERVAL - 1) * INTERVAL
             end = now // PERIOD * PERIOD  # exclusive: only complete minutes
             n = 0
-            for component in COMPONENTS:
+            for component in self.accounting.channels:
                 type_, idx = component.split(":")
                 cursor = start
                 for _ in range(5):
@@ -262,7 +263,7 @@ class EmDataIngest:
         assert self.db is not None
         now = int(time.time())
         queue = []
-        for component in COMPONENTS:
+        for component in self.accounting.channels:
             try:
                 await self.db.ensure_missing_table()
                 for start, end in await self.db.find_gaps(self.device_id, component, now - GAPFILL_LOOKBACK,

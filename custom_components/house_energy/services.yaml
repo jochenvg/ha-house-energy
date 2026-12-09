@@ -1,0 +1,33 @@
+start_load:
+  fields:
+    key: {required: true, selector: {text: {}}}
+    by: {required: true, selector: {text: {}}}
+    reason: {selector: {text: {}}}
+    hvac_mode: {selector: {text: {}}}
+    temperature: {selector: {number: {min: 5, max: 45, step: 0.5}}}
+    fan_mode: {selector: {text: {}}}
+    check_budget: {selector: {boolean: {}}}
+stop_load:
+  fields:
+    key: {required: true, selector: {text: {}}}
+    by: {required: true, selector: {text: {}}}
+    reason: {selector: {text: {}}}
+    force: {selector: {boolean: {}}}
+adopt_load:
+  fields:
+    key: {required: true, selector: {text: {}}}
+    by: {required: true, selector: {text: {}}}
+    reason: {selector: {text: {}}}
+clear_bar:
+  fields:
+    key: {required: true, selector: {text: {}}}
+    bar: {required: true, selector: {text: {}}}
+house_seed:
+  fields:
+    cost: {selector: {object: {}}}
+    last_activity: {selector: {text: {}}}
+    last_activity_entity: {selector: {text: {}}}
+export_config:
+import_config:
+  fields:
+    config: {required: true, selector: {object: {}}}

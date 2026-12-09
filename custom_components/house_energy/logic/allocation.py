@@ -1,5 +1,4 @@
-"""Energy allocation for one quarter-hour (pyscript: apps/allocator.py; PLAN.md "DECIDED ALLOCATOR",
-"GRANTS RESERVE EXPECTED USE", "PRICING = MARGINAL PRICE").
+"""Energy allocation for one quarter-hour.
 
 Requests are served by priority (high first; running first on a tie, then key). Each takes the MOST EXPENSIVE acceptable
 energy first (within its ceiling and allowed sources) so cheaper energy stays for requests with lower ceilings; the bill

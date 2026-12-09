@@ -1,24 +1,7 @@
 import pytest
-from helpers import local
-from logic.stack import PF_ASSUMED, StackInputs, build, consumption_w, tou_sign
+from logic.stack import StackInputs, build, consumption_w
 
-# Huawei TOU as configured: charge 22-08, discharge 08-22, every day
-PERIODS = {
-    "Period 1": "00:00-08:00/1234567/+",
-    "Period 2": "08:00-22:00/1234567/-",
-    "Period 3": "22:00-00:00/1234567/+",
-    "friendly_name": "ignored",
-}
-
-
-@pytest.mark.parametrize(("h", "mi", "sign"), [(0, 0, "+"), (7, 59, "+"), (8, 0, "-"), (21, 59, "-"), (22, 0, "+"),
-                                               (23, 59, "+")])
-def test_tou_sign(h, mi, sign):
-    assert tou_sign(PERIODS, local(2026, 12, 8, h, mi)) == sign
-
-
-def test_tou_sign_day_not_listed():
-    assert tou_sign({"Period 1": "08:00-22:00/12345/-"}, local(2026, 12, 6, 12)) is None  # a Sunday
+PF_ASSUMED = 0.9
 
 
 def test_consumption_takes_the_higher_of_last_and_current():

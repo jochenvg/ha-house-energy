@@ -1,16 +1,13 @@
-"""Overnight room cooling model (pyscript: apps/comfort.py; PLAN.md "COMFORT", cooling model).
+"""Overnight room cooling model.
 
-Per room: dT/dt = -k x (T_room - T_out). k is learned from the last nights' hourly means (20:00-07:00 local start hours,
-the room's AC(s) idle, room more than 1 C above outside); the median of the hourly estimates, at least 4, else the default.
+Per room: dT/dt = -k x (T_room - T_out). k is learned from the last nights' hourly means (night hours, the room's
+device(s) idle, room more than 1 C above outside); the median of the hourly estimates, at least 4, else the default.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, tzinfo
-
-K_DEFAULT = 0.009  # per hour, from the night of 2026-12-07/08
-AC_IDLE_W = 60
 
 
 def series(rows: Sequence[Mapping]) -> dict[int, float]:
@@ -25,7 +22,8 @@ def series(rows: Sequence[Mapping]) -> dict[int, float]:
 
 
 def learn_k(stats: Mapping[str, Sequence[Mapping]], outdoor: str, rooms: Mapping[str, Sequence[str]],
-            ac_power: Mapping[str, Sequence[str]], tz: tzinfo) -> dict[str, dict]:
+            ac_power: Mapping[str, Sequence[str]], tz: tzinfo, k_default: float, idle_w: float = 60.0,
+            night_start: int = 20, night_end: int = 7) -> dict[str, dict]:
     """k per room: {key: {"k": k, "samples": n}}. rooms: key -> temperature sensors (averaged); ac_power: key -> the
     power sensors that must show the room's AC idle."""
     tout = series(stats.get(outdoor, []))
@@ -37,11 +35,11 @@ def learn_k(stats: Mapping[str, Sequence[Mapping]], outdoor: str, rooms: Mapping
         for ts in sorted(tout):
             nxt = ts + 3600
             hour = datetime.fromtimestamp(ts, tz=tz).hour
-            if not (hour >= 20 or hour < 7):
+            if not (hour >= night_start or hour < night_end):
                 continue
             if not all(ts in t and nxt in t for t in temps) or nxt not in tout:
                 continue
-            if not all(p.get(ts, 999) < AC_IDLE_W and p.get(nxt, 999) < AC_IDLE_W for p in powers):
+            if not all(p.get(ts, 1e9) < idle_w and p.get(nxt, 1e9) < idle_w for p in powers):
                 continue
             t0 = sum(t[ts] for t in temps) / len(temps)
             t1 = sum(t[nxt] for t in temps) / len(temps)
@@ -49,7 +47,7 @@ def learn_k(stats: Mapping[str, Sequence[Mapping]], outdoor: str, rooms: Mapping
             if d > 1:
                 est.append((t0 - t1) / d)
         est = sorted(x for x in est if -0.05 < x < 0.1)
-        ks[key] = {"k": est[len(est) // 2] if len(est) >= 4 else K_DEFAULT, "samples": len(est)}
+        ks[key] = {"k": est[len(est) // 2] if len(est) >= 4 else k_default, "samples": len(est)}
     return ks
 
 

@@ -1,4 +1,4 @@
-"""Mean power per measurement source per quarter-hour (pyscript: apps/allocator.py, power tracking).
+"""Mean power per measurement source per quarter-hour.
 
 The allocator's committed energy for a running load = max(mean of the last finished interval, mean of the current one once
 5 min are covered) x 15 min; the instantaneous value when neither exists.

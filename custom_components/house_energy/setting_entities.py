@@ -1,4 +1,4 @@
-"""The settings (settings.SETTINGS) as entities on the integration's device: switch, number and select platforms."""
+"""The settings as entities on the integration's devices: switch, number and select platforms."""
 
 from __future__ import annotations
 
@@ -7,33 +7,26 @@ from typing import Any
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from .const import SIGNAL_SETTINGS, device_info
-from .settings import NAMES, SETTINGS, Setting, SettingsStore
+from .const import SIGNAL_SETTINGS
+from .entities import load_device, main_device
+from .settings import Setting, SettingsStore
 
 
 class _SettingEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
-    _attr_entity_category = EntityCategory.CONFIG
-    platform_domain = ""
 
-    def __init__(self, store: SettingsStore, entry_id: str, setting: Setting) -> None:
-        self.store = store
-        self.setting = setting
+    def __init__(self, store: SettingsStore, entry_id: str, setting: Setting, device_name: str | None) -> None:
+        self.store, self.setting = store, setting
         self._attr_unique_id = f"{entry_id}_setting_{setting.key}"
-        self._attr_name = NAMES[setting.key]
+        self._attr_name = setting.name if device_name is None else setting.name.removeprefix(f"{device_name}: ")
         self._attr_icon = setting.icon
-        self._attr_device_info = device_info(entry_id)
-        self.entity_id = f"{self.platform_domain}.house_energy_{setting.key}"
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        return {"imported_from": self.store.imported.get(self.setting.key)}
+        self._attr_device_info = main_device(entry_id) if device_name is None else load_device(entry_id, setting.scope,
+                                                                                                device_name)
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_SETTINGS, self._updated))
@@ -48,8 +41,6 @@ class _SettingEntity(Entity):
 
 
 class SettingSwitch(_SettingEntity, SwitchEntity):
-    platform_domain = "switch"
-
     @property
     def is_on(self) -> bool:
         return bool(self.store.get(self.setting.key))
@@ -62,15 +53,13 @@ class SettingSwitch(_SettingEntity, SwitchEntity):
 
 
 class SettingNumber(_SettingEntity, NumberEntity):
-    platform_domain = "number"
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, store: SettingsStore, entry_id: str, setting: Setting) -> None:
-        super().__init__(store, entry_id, setting)
-        self._attr_native_min_value = setting.min
-        self._attr_native_max_value = setting.max
-        self._attr_native_step = setting.step
-        self._attr_native_unit_of_measurement = setting.unit
+    def __init__(self, *a: Any) -> None:
+        super().__init__(*a)
+        s = self.setting
+        self._attr_native_min_value, self._attr_native_max_value, self._attr_native_step = s.lo, s.hi, s.step
+        self._attr_native_unit_of_measurement = s.unit
 
     @property
     def native_value(self) -> float:
@@ -81,11 +70,9 @@ class SettingNumber(_SettingEntity, NumberEntity):
 
 
 class SettingSelect(_SettingEntity, SelectEntity):
-    platform_domain = "select"
-
-    def __init__(self, store: SettingsStore, entry_id: str, setting: Setting) -> None:
-        super().__init__(store, entry_id, setting)
-        self._attr_options = list(setting.options)
+    def __init__(self, *a: Any) -> None:
+        super().__init__(*a)
+        self._attr_options = list(self.setting.options)
 
     @property
     def current_option(self) -> str:
@@ -95,8 +82,11 @@ class SettingSelect(_SettingEntity, SelectEntity):
         self._set(option)
 
 
-CLASSES = {"switch": SettingSwitch, "number": SettingNumber, "select": SettingSelect}
-
-
-def entities(store: SettingsStore, entry_id: str, kind: str) -> list[_SettingEntity]:
-    return [CLASSES[kind](store, entry_id, s) for s in SETTINGS if s.kind == kind]
+def entities(engine: Any, entry_id: str, kind: str) -> list[_SettingEntity]:
+    cls = {"switch": SettingSwitch, "number": SettingNumber, "select": SettingSelect}[kind]
+    out = []
+    for s in engine.settings.defs.values():
+        if s.kind == kind:
+            name = None if not s.scope else engine.devices[s.scope].name
+            out.append(cls(engine.settings, entry_id, s, name))
+    return out

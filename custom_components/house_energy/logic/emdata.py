@@ -1,5 +1,5 @@
 """Shelly Pro 3EM EMData: minute records to database rows, gap planning, and the quarter-hour net energy per channel
-(pyscript: apps/shelly_ingest.py, modules/emdata/{const,interval}.py).
+.
 
 Why the quarter-hour: electricity is settled on the NET energy of each 15-minute interval (UPAC, aligned to :00/:15/:30/:45):
 production offsets consumption inside the interval. The meter's minute records give that net exactly, to the last complete
@@ -25,8 +25,7 @@ STALE_AFTER = 150  # seconds without any live record
 MAX_ASKS = 2  # replay requests per missing minute
 HISTORY = 8
 
-# channel component -> sensor name (sensor.<name>_interval_net_wh / _interval_last_net_wh)
-CHANNELS = {"em1data:2": "grid", "em1data:1": "ac", "em1data:0": "inverters"}
+# the channels (component -> name) come from the configuration: {"em1data:2": "grid", ...}
 # positions in an EMDATA_KEYS["em1data"] value list
 I_ACT, I_RET, I_VAVG, I_IMAX = 0, 1, 10, 11
 
@@ -111,7 +110,7 @@ def missing_minutes(start: int, end: int, seen: Iterable[int]) -> list[int]:
 class IntervalAccounting:
     """Net energy per channel of the current and the last finished quarter-hour, from the minute records."""
 
-    channels: dict[str, str] = field(default_factory=lambda: dict(CHANNELS))
+    channels: dict[str, str] = field(default_factory=dict)
     rec: dict[str, dict[int, tuple]] = field(default_factory=dict)
     final: dict[str, set[int]] = field(default_factory=dict)
     history: dict[str, list[dict]] = field(default_factory=dict)

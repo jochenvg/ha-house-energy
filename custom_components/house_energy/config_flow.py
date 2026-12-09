@@ -1,7 +1,8 @@
-"""Config flow: one entry, an options menu (house inputs, grid meter EMData) and one sub-entry per device.
+"""Config flow: one entry, an options menu (roles by group, parameters by group) and one sub-entry per device.
 
-The database connection string holds a password: it lives in the entry data (not the options, which tools and the UI read
-back), is set through Reconfigure as a password field and is never shown back.
+The options menu is generated from the tables in const.py (ROLES, PARAMS), so adding a role or a parameter there adds it to
+the UI. The database connection string holds a password: it lives in the entry data (not the options, which tools and the
+UI read back), is set through Reconfigure as a password field and is never shown back.
 
 Devices (sub-entries of type "device"): a managed load, a follower or a mains switch, with its requirements on other
 devices (logic.devices). Every save checks the whole set: no dependency loops, a follower has exactly one leader, a
@@ -38,30 +39,52 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.util import slugify
 
 from . import const as c
-from .logic.devices import CONTROLLERS, MAINS_POLICIES, ROLES, Device, validate
-from .seed import SUBENTRY_TYPE, devices_of
+from . import devices_of
+from .logic.devices import AFTER_OVERLOAD, KINDS, MAINS_POLICIES, ROLES, Device, validate
+
+
+def _select(options: list[str] | list[SelectOptionDict], *, multiple: bool = False, key: str | None = None) -> SelectSelector:
+    cfg: dict[str, Any] = {"options": options, "multiple": multiple, "mode": SelectSelectorMode.DROPDOWN}
+    if key:
+        cfg["translation_key"] = key
+    return SelectSelector(SelectSelectorConfig(**cfg))
+
+
+def _number(lo: float, hi: float, step: float, unit: str | None = None) -> NumberSelector:
+    cfg: dict[str, Any] = {"min": lo, "max": hi, "step": step, "mode": NumberSelectorMode.BOX}
+    if unit:
+        cfg["unit_of_measurement"] = unit
+    return NumberSelector(NumberSelectorConfig(**cfg))
+
+
+def _sensor(multiple: bool = False) -> EntitySelector:
+    return EntitySelector(EntitySelectorConfig(domain=["sensor", "input_number", "number"], multiple=multiple))
+
+
+def _opt(key: str, current: dict[str, Any]) -> vol.Optional:
+    return vol.Optional(key, description={"suggested_value": current.get(key)})
 
 
 class HouseEnergyConfigFlow(ConfigFlow, domain=c.DOMAIN):
-    VERSION = 1
-    MINOR_VERSION = 2  # 1.2: the database connection string moved from the options to the entry data
+    VERSION = 2
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(title="House energy", data={})
+            return self.async_create_entry(title="House energy", data={}, options={c.OPT_ROLES: {}, c.OPT_PARAMS: {}})
         return self.async_show_form(step_id="user")
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """The database connection string: a secret, kept in the entry data (like an integration's password), never
-        shown back. An empty answer keeps the stored one."""
+        """The database connection string: a secret, kept in the entry data, never shown back. An empty answer keeps the
+        stored one."""
         entry = self._get_reconfigure_entry()
         if user_input is not None:
             dsn = (user_input.get(c.OPT_DSN) or "").strip()
             if not dsn:
                 return self.async_abort(reason="reconfigure_unchanged")
-            return self.async_update_and_abort(entry, data_updates={c.OPT_DSN: dsn})  # the update listener reloads
+            return self.async_update_and_abort(entry, data_updates={c.OPT_DSN: dsn})
         schema = vol.Schema({vol.Optional(c.OPT_DSN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))})
         return self.async_show_form(step_id="reconfigure", data_schema=schema,
                                     description_placeholders={"dsn_set": "yes" if entry.data.get(c.OPT_DSN) else "no"})
@@ -74,73 +97,78 @@ class HouseEnergyConfigFlow(ConfigFlow, domain=c.DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
-        return {SUBENTRY_TYPE: DeviceSubentryFlow}
+        return {c.SUBENTRY_TYPE: DeviceSubentryFlow}
 
 
 # ------------------------------------------------------------------------------------------------------------------ options
+def _param_selector(p: c.Param):
+    if p.kind == "bool":
+        return BooleanSelector()
+    if p.kind == "text":
+        return TextSelector(TextSelectorConfig(multiline="channels" in p.key or "live_power" in p.key))
+    return _number(p.lo, p.hi, p.step, p.unit)
+
+
+def _cast(p: c.Param, v: Any) -> Any:
+    if p.kind == "bool":
+        return bool(v)
+    if p.kind == "text":
+        return str(v or "")
+    return int(v) if isinstance(p.default, int) and float(v).is_integer() else float(v)
+
+
 class HouseEnergyOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["house", "meter"])
+        return self.async_show_menu(step_id="init", menu_options=[f"roles_{g}" for g in c.ROLE_GROUPS]
+                                    + [f"params_{g}" for g in c.PARAM_GROUPS])
 
-    async def async_step_house(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        current = dict(self.config_entry.options)
+    async def _roles(self, group: str, user_input: dict[str, Any] | None) -> ConfigFlowResult:
+        opts = dict(self.config_entry.options)
+        roles = dict(opts.get(c.OPT_ROLES) or {})
+        mine = [r for r in c.ROLES if r.group == group]
         if user_input is not None:
-            return self.async_create_entry(data={**current, **user_input})
+            for r in mine:
+                roles.pop(r.key, None)
+            roles.update({k: v for k, v in user_input.items() if v})
+            return self.async_create_entry(data={**opts, c.OPT_ROLES: roles})
         schema = vol.Schema({
-            vol.Required(c.OPT_OCCUPANCY, default=current.get(c.OPT_OCCUPANCY, c.DEFAULT_OCCUPANCY)):
-                EntitySelector(EntitySelectorConfig(domain="binary_sensor")),
-            vol.Required(c.OPT_OUTDOOR, default=current.get(c.OPT_OUTDOOR, c.DEFAULT_OUTDOOR)):
-                EntitySelector(EntitySelectorConfig(domain="sensor", device_class="temperature")),
-            vol.Required(c.OPT_WEATHER, default=current.get(c.OPT_WEATHER, c.DEFAULT_WEATHER)):
-                EntitySelector(EntitySelectorConfig(domain="weather")),
-            vol.Required(c.OPT_LIVE, default=current.get(c.OPT_LIVE, False)): bool,
-        })
-        return self.async_show_form(step_id="house", data_schema=schema)
+            (vol.Required if r.required else vol.Optional)(r.key, description={"suggested_value": roles.get(r.key)}):
+                EntitySelector(EntitySelectorConfig(domain=list(r.domains))) for r in mine})
+        return self.async_show_form(step_id=f"roles_{group}", data_schema=schema)
 
-    async def async_step_meter(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        current = dict(self.config_entry.options)
-        errors: dict[str, str] = {}
-        has_dsn = bool(self.config_entry.data.get(c.OPT_DSN))
+    async def _params(self, group: str, user_input: dict[str, Any] | None) -> ConfigFlowResult:
+        opts = dict(self.config_entry.options)
+        values = dict(opts.get(c.OPT_PARAMS) or {})
+        mine = [p for p in c.PARAMS if p.group == group]
         if user_input is not None:
-            data = {**current, **user_input}
-            if data.get(c.OPT_LOGGING) and not has_dsn:
-                errors[c.OPT_LOGGING] = "dsn_required"
-            else:
-                return self.async_create_entry(data=data)
-        schema = vol.Schema({
-            vol.Required(c.OPT_EMDATA, default=current.get(c.OPT_EMDATA, False)): bool,
-            vol.Required(c.OPT_HOST, default=current.get(c.OPT_HOST, c.DEFAULT_HOST)): str,
-            vol.Required(c.OPT_DEVICE_ID, default=current.get(c.OPT_DEVICE_ID, c.DEFAULT_DEVICE_ID)): str,
-            vol.Required(c.OPT_LOGGING, default=current.get(c.OPT_LOGGING, False)): bool,
-        })
-        return self.async_show_form(step_id="meter", data_schema=schema, errors=errors,
-                                    description_placeholders={"dsn_set": "yes" if has_dsn else "no"})
+            for p in mine:
+                if p.key in user_input:
+                    values[p.key] = _cast(p, user_input[p.key])
+            return self.async_create_entry(data={**opts, c.OPT_PARAMS: values})
+        schema = vol.Schema({vol.Optional(p.key, description={"suggested_value": values.get(p.key, p.default)}):
+                             _param_selector(p) for p in mine})
+        return self.async_show_form(step_id=f"params_{group}", data_schema=schema)
+
+
+def _role_step(group: str):
+    async def step(self: HouseEnergyOptionsFlow, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._roles(group, user_input)
+    return step
+
+
+def _param_step(group: str):
+    async def step(self: HouseEnergyOptionsFlow, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._params(group, user_input)
+    return step
+
+
+for _g in c.ROLE_GROUPS:
+    setattr(HouseEnergyOptionsFlow, f"async_step_roles_{_g}", _role_step(_g))
+for _g in c.PARAM_GROUPS:
+    setattr(HouseEnergyOptionsFlow, f"async_step_params_{_g}", _param_step(_g))
 
 
 # ------------------------------------------------------------------------------------------------------------------ devices
-def _select(options: list[str] | list[SelectOptionDict], *, multiple: bool = False, key: str | None = None) -> SelectSelector:
-    cfg = SelectSelectorConfig(options=options, multiple=multiple, mode=SelectSelectorMode.DROPDOWN)
-    if key:
-        cfg["translation_key"] = key
-    return SelectSelector(cfg)
-
-
-def _number(lo: float, hi: float, step: float, unit: str | None = None) -> NumberSelector:
-    cfg = NumberSelectorConfig(min=lo, max=hi, step=step, mode=NumberSelectorMode.BOX)
-    if unit:
-        cfg["unit_of_measurement"] = unit
-    return NumberSelector(cfg)
-
-
-def _sensor(multiple: bool = False) -> EntitySelector:
-    return EntitySelector(EntitySelectorConfig(domain="sensor", multiple=multiple))
-
-
-def _opt(key: str, current: dict[str, Any]) -> vol.Optional:
-    """An optional field without a default: it shows the current value as a suggestion, so it can be cleared."""
-    return vol.Optional(key)
-
-
 class DeviceSubentryFlow(ConfigSubentryFlow):
     """Add or edit a device: first its name, role and entity, then the fields of that role."""
 
@@ -151,7 +179,7 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
         return self._reconfigure_subentry_id if self.source == "reconfigure" else None
 
     def _others(self) -> dict[str, Device]:
-        own = self._subentry_id()
+        own = self.data.get("key") if self._subentry_id() else None
         return {k: d for k, d in devices_of(self._get_entry()).items() if k != own}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
@@ -165,11 +193,13 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             entity = user_input["entity"]
-            key = self.data.get("key") or entity.split(".", 1)[1]
-            if any(d.entity == entity for d in self._others().values()):
+            key = self.data.get("key") or slugify(user_input["name"])
+            if not key or key == c.GRID_CHARGE_KEY:
+                errors["name"] = "bad_name"
+            elif any(d.entity == entity for d in self._others().values()):
                 errors["entity"] = "duplicate_entity"
-            elif self._subentry_id() is None and any(d.key == key for d in self._others().values()):
-                errors["entity"] = "duplicate_key"
+            elif self._subentry_id() is None and key in self._others():
+                errors["name"] = "duplicate_key"
             else:
                 self.data.update(user_input, key=key)
                 return await getattr(self, f"async_step_{user_input['role']}")()
@@ -178,7 +208,7 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
             vol.Required("name", default=d.get("name", "")): str,
             vol.Required("role", default=d.get("role", "load")): _select(list(ROLES), key="role"),
             vol.Required("entity", default=d.get("entity")) if d.get("entity") else vol.Required("entity"):
-                EntitySelector(EntitySelectorConfig(domain=["climate", "switch", "water_heater", "fan"])),
+                EntitySelector(EntitySelectorConfig(domain=["climate", "switch", "input_boolean", "fan", "water_heater"])),
         })
         return self.async_show_form(step_id="device", data_schema=schema, errors=errors)
 
@@ -193,15 +223,12 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
     async def _finish(self, step_id: str, schema: vol.Schema, user_input: dict[str, Any] | None) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            # the first step's fields and this role's fields only: an optional field left empty, or a field of another
-            # role (the role was changed), is dropped
             data = {k: self.data[k] for k in ("key", "name", "role", "entity")} | user_input
-            for k in ("priority", "ready_after_s", "start_timeout_s", "stop_timeout_s"):
+            for k in ("shed_step", "ready_after_s", "start_timeout_s", "stop_timeout_s"):
                 if k in data:
                     data[k] = int(data[k])
-            own = self._subentry_id() or "__new__"
-            devices = {**self._others(), own: Device.from_data(own, data)}
-            found = [e for i, e in validate(devices) if i == own or e == "cycle"]
+            devices = {**self._others(), data["key"]: Device.from_data(data["key"], data)}
+            found = [e for i, e in validate(devices) if i == data["key"] or e == "cycle"]
             if found:
                 errors["base"] = found[0]
             elif self.source == "reconfigure":
@@ -210,19 +237,18 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
             else:
                 return self.async_create_entry(title=data["name"], data=data, unique_id=data["key"])
         shown = self.add_suggested_values_to_schema(schema, {**self.data, **(user_input or {})})
-        return self.async_show_form(step_id=step_id, data_schema=shown,
-                                    errors=errors)
+        return self.async_show_form(step_id=step_id, data_schema=shown, errors=errors)
 
     async def async_step_load(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         d = self.data
         schema = vol.Schema({
-            vol.Required("controller", default=d.get("controller") or "comfort"): _select(list(CONTROLLERS), key="controller"),
-            vol.Required("priority", default=d.get("priority", c.DEFAULT_PRIORITY)): _number(1, 10, 1),
-            vol.Required("power_w", default=d.get("power_w", 1000)): _number(0, 10000, 10, "W"),
+            vol.Required("kind", default=d.get("kind") or "climate"): _select(list(KINDS), key="kind"),
+            vol.Required("power_w", default=d.get("power_w", 1000)): _number(1, 50000, 10, "W"),
+            vol.Optional("typical_w", default=d.get("typical_w", 0)): _number(0, 50000, 10, "W"),
             _opt("power_sensor", d): _sensor(),
             _opt("shared_power_sensor", d): _sensor(),
             _opt("temperature_sensors", d): _sensor(multiple=True),
-            vol.Optional("setpoint_offset", default=d.get("setpoint_offset", 0.0)): _number(-2, 8, 0.5, "°C"),
+            vol.Required("shed_step", default=d.get("shed_step", 5)): _number(1, 99, 1),
             **self._requires_field(),
             vol.Optional("ready_after_s", default=d.get("ready_after_s", 0)): _number(0, 3600, 1, "s"),
             vol.Optional("start_timeout_s", default=d.get("start_timeout_s", 60)): _number(0, 3600, 1, "s"),
@@ -250,7 +276,8 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
         schema = vol.Schema({
             vol.Required("mains_policy", default=d.get("mains_policy") or "with_dependents"):
                 _select(list(MAINS_POLICIES), key="mains_policy"),
-            vol.Optional("force_off_after_restore", default=d.get("force_off_after_restore", False)): BooleanSelector(),
+            vol.Required("after_overload", default=d.get("after_overload") or "leave_off"):
+                _select(list(AFTER_OVERLOAD), key="after_overload"),
             **self._requires_field(),
             vol.Optional("ready_after_s", default=d.get("ready_after_s", 0)): _number(0, 3600, 1, "s"),
             vol.Optional("start_timeout_s", default=d.get("start_timeout_s", 60)): _number(0, 3600, 1, "s"),

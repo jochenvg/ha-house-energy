@@ -1,0 +1,117 @@
+"""Setting up the integration from a config entry; the entities, services and the configuration round trip."""
+
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.house_energy.const import DOMAIN
+from tests.component.harness import DEVICES, ROLES, reloaded, setup_house
+
+
+def entity_ids(hass, domain, entry):
+    reg = er.async_get(hass)
+    return [e for e in er.async_entries_for_config_entry(reg, entry.entry_id) if e.domain == domain]
+
+
+async def test_setup_creates_entities_for_the_configuration(hass):
+    entry, engine, _ = await setup_house(hass)
+    assert engine.ready and set(engine.devices) == {d["key"] for d in DEVICES}
+    reg = er.async_get(hass)
+    uids = {e.unique_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    assert f"{entry.entry_id}_balance_now" in uids and f"{entry.entry_id}_pv_nowcast" in uids
+    assert f"{entry.entry_id}_setting_pump.minimum_run_h" in uids  # a timed load's settings
+    assert f"{entry.entry_id}_setting_hp.allowed" in uids  # a thermal load's settings
+    assert f"{entry.entry_id}_setting_room1.setpoint_offset" in uids
+    assert f"{entry.entry_id}_setting_pump_mains.priority" not in uids  # mains have no priority
+    assert f"{entry.entry_id}_load_state_room1" in uids
+    assert f"{entry.entry_id}_price_grid_now" not in uids  # no tariff role: no price sensors
+    assert f"{entry.entry_id}_overload_import_current" not in uids  # no grid current role
+    assert hass.states.get(
+        next(e.entity_id for e in entity_ids(hass, "binary_sensor", entry) if e.unique_id.endswith("_occupancy"))
+    ) is not None
+
+
+async def test_optional_roles_switch_features_on(hass):
+    entry, engine, _ = await setup_house(hass, roles={
+        "offpeak_schedule": "binary_sensor.t_offpeak", "grid_current": "sensor.t_grid_current",
+        "battery_total_charge": "sensor.t_tc", "battery_total_discharge": "sensor.t_td", "battery_energy": "sensor.t_be"},
+        states={"binary_sensor.t_offpeak": "on", "sensor.t_grid_current": "1", "sensor.t_tc": "100", "sensor.t_td": "80",
+                "sensor.t_be": "3000"})
+    uids = {e.unique_id for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)}
+    for k in ("price_grid_now", "price_grid_next", "price_battery_delivered", "battery_stored_energy_cost",
+              "overload_import_current", "overload_level1_threshold", "overload_level1", "overload_level2"):
+        assert f"{entry.entry_id}_{k}" in uids, k
+    assert engine.house.grid_now() == (0.10, "offpeak")  # the default price settings: nothing house-specific
+    engine.settings.set("price_offpeak", 0.07)
+    assert engine.house.grid_now() == (0.07, "offpeak")
+
+
+async def test_missing_roles_do_not_break_the_setup(hass):
+    entry, engine, _ = await setup_house(hass, roles={}, devices=[])
+    entry2_roles = dict(entry.options["roles"])
+    assert set(entry2_roles) == set(ROLES)
+    assert engine.devices == {} and engine.config_problems() == []
+
+
+async def test_inconsistent_devices_raise_a_repair_issue(hass):
+    bad = [dict(DEVICES[1], requires=["nobody"])]
+    await setup_house(hass, devices=bad)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "devices_invalid") is not None
+
+
+async def test_config_problems_lists_missing_entities(hass):
+    _, engine, _ = await setup_house(hass, roles={"weather": "weather.nowhere"})
+    assert "role weather = weather.nowhere" in engine.config_problems()
+    hass.states.async_remove("sensor.t_room1_temp")
+    assert "room1.temperature = sensor.t_room1_temp" in engine.config_problems()
+
+
+async def test_export_and_import_round_trip(hass):
+    entry, engine, _ = await setup_house(hass)
+    exported = await hass.services.async_call(DOMAIN, "export_config", {}, blocking=True, return_response=True)
+    assert exported["roles"] == ROLES and {d["key"] for d in exported["devices"]} == set(engine.devices)
+    exported["devices"] = [d for d in exported["devices"] if d["key"] in ("pump_mains", "pump", "dosing")]
+    exported["params"] = {"contracted_power_w": 6000}
+    res = await hass.services.async_call(DOMAIN, "import_config", {"config": exported}, blocking=True, return_response=True)
+    assert res == {"ok": True, "problems": []}
+    await reloaded(hass)
+    engine = entry.runtime_data  # the entry reloaded
+    assert set(engine.devices) == {"pump_mains", "pump", "dosing"} and engine.p.contracted_power_w == 6000
+
+
+async def test_import_refuses_a_bad_configuration(hass):
+    entry, engine, _ = await setup_house(hass)
+    bad = {"roles": {"nonsense": "sensor.x"}, "params": {"nope": 1},
+           "devices": [{"key": "a", "name": "A", "role": "load", "kind": "timed", "entity": "switch.a",
+                        "requires": ["gone"]}, {"name": "no key"}]}
+    res = await hass.services.async_call(DOMAIN, "import_config", {"config": bad}, blocking=True, return_response=True)
+    assert res["ok"] is False
+    assert any("unknown role" in p for p in res["problems"]) and any("unknown parameter" in p for p in res["problems"])
+    assert any("unknown_requirement" in p for p in res["problems"])
+    assert set(entry.runtime_data.devices) == {d["key"] for d in DEVICES}  # nothing changed
+
+
+async def test_a_renamed_entity_is_followed(hass):
+    entry, engine, _ = await setup_house(hass)
+    reg = er.async_get(hass)
+    hass.states.async_remove("switch.t_pump")
+    reg.async_get_or_create("switch", "test", "pump_uid", suggested_object_id="t_pump")
+    reg.async_update_entity("switch.t_pump", new_entity_id="switch.renamed_pump")
+    await reloaded(hass)
+    engine = entry.runtime_data
+    assert engine.devices["pump"].entity == "switch.renamed_pump"
+    assert engine.devices["dosing"].follows == "pump"
+
+
+async def test_the_example_configuration_is_valid(hass):
+    import json
+    from pathlib import Path
+
+    from custom_components.house_energy.services import async_import_config
+
+    example = json.loads((Path(__file__).resolve().parents[2] / "examples" / "portugal-house.json").read_text())
+    entry, _, _ = await setup_house(hass, devices=[])
+    assert async_import_config(hass, entry, example) == []
+    await reloaded(hass)
+    engine = entry.runtime_data
+    assert len(engine.devices) == 12 and engine.device_errors == []  # 11 devices and the implicit grid charge
+    assert engine.p.contracted_power_w == 6900 and engine.role("battery_grid_charge_switch")

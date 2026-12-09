@@ -1,4 +1,4 @@
-"""Settings shown as number entities (setting_entities.py)."""
+"""The number settings."""
 
 from __future__ import annotations
 
@@ -11,4 +11,4 @@ from .setting_entities import entities
 
 async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    async_add_entities(entities(entry.runtime_data.settings, entry.entry_id, "number"))
+    async_add_entities(entities(entry.runtime_data, entry.entry_id, "number"))

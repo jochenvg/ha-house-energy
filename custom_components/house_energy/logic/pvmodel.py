@@ -1,4 +1,4 @@
-"""Clear-sky PV model of the plant (pyscript: modules/pvmodel.py; PLAN.md "PV orientation ESTIMATE").
+"""Clear-sky PV model of the plant .
 
 Meinel DNI + 12 % diffuse on a tilted plane, K W per W/m2 of plane-of-array irradiance, capped at the inverters' DC input.
 """
@@ -12,18 +12,15 @@ from datetime import UTC, datetime
 
 @dataclass(frozen=True)
 class Site:
-    lat: float = 37.1278
-    lon: float = -8.5211
-    tilt: float = 22.0
-    azimuth: float = 0.0  # 0 = south
-    k: float = 6.14  # W per W/m2
-    cap_w: float = 9000.0  # DC input of both inverters
+    lat: float
+    lon: float
+    tilt: float  # degrees from horizontal
+    azimuth: float  # degrees from south, positive towards west (0 = south)
+    k: float  # W of DC power per W/m2 of plane-of-array irradiance (array size x efficiency)
+    cap_w: float  # DC limit of the inverters
 
 
-PLANT = Site()
-
-
-def sun(epoch: float, site: Site = PLANT) -> tuple[float, float, float, float]:
+def sun(epoch: float, site: Site) -> tuple[float, float, float, float]:
     """Return (cos zenith, zenith, hour angle, declination) at a UTC epoch."""
     d = datetime.fromtimestamp(epoch, tz=UTC)
     n = d.timetuple().tm_yday
@@ -40,7 +37,7 @@ def sun(epoch: float, site: Site = PLANT) -> tuple[float, float, float, float]:
     return cosz, math.acos(max(-1.0, min(1.0, cosz))), ha, decl
 
 
-def clearsky_w(epoch: float, site: Site = PLANT) -> float:
+def clearsky_w(epoch: float, site: Site) -> float:
     """Clear-sky DC power of the plant at a UTC epoch."""
     cosz, z, ha, decl = sun(epoch, site)
     if cosz <= 0.05:
@@ -58,7 +55,7 @@ def clearsky_w(epoch: float, site: Site = PLANT) -> float:
     return min(site.k * poa, site.cap_w)
 
 
-def expected_wh(t0: float, t1: float, clearness: float, site: Site = PLANT) -> float:
+def expected_wh(t0: float, t1: float, clearness: float, site: Site) -> float:
     """Energy in Wh over [t0, t1) from clearness x clear-sky power (one-minute midpoint steps)."""
     total = 0.0
     t = t0
@@ -67,3 +64,16 @@ def expected_wh(t0: float, t1: float, clearness: float, site: Site = PLANT) -> f
         total += min(max(clearness * clearsky_w(t + step / 2, site), 0.0), site.cap_w) * step / 3600
         t += step
     return total
+
+
+def solar_hours(day_start_epoch: float, site: Site, tz, share: float = 0.4) -> list[int]:
+    """Local hours 0-23 of the day (starting at the epoch) in which the clear-sky energy is at least `share` of the best
+    hour's, best first: where a solar-only load lands."""
+    from datetime import datetime  # noqa: PLC0415
+
+    t0 = datetime.fromtimestamp(day_start_epoch, tz=tz).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    e = [expected_wh(t0 + h * 3600, t0 + (h + 1) * 3600, 1.0, site) for h in range(24)]
+    best = max(e) if e else 0.0
+    if best <= 0:
+        return []
+    return sorted((h for h in range(24) if e[h] >= share * best), key=lambda h: -e[h])

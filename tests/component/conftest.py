@@ -10,7 +10,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 @pytest.fixture
 def recorder(monkeypatch):
-    """Fake recorder: hourly statistics and the pool pump's state history."""
+    """Fake recorder: hourly statistics and state histories."""
     data: dict = {"stats": {}, "changes": []}
 
     async def statistics(self, start, end, ids):

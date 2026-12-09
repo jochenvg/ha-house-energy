@@ -1,4 +1,4 @@
-"""Supply stack for the next quarter-hour (pyscript: modules/energystack.py; PLAN.md "PRICING = MARGINAL PRICE").
+"""Supply stack for the next quarter-hour.
 
 What energy is expected to be available for NEW grants in the next interval, per source and price, cheapest first:
   surplus = max(PV AC - consumption, 0)           -> tranche "pv" at the surplus price
@@ -11,35 +11,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 
 from . import INTERVAL
 
-INVERTER_EFF = 0.97  # DC -> AC (assumption; Huawei datasheet about 98 %)
-PF_ASSUMED = 0.9  # conservative power factor to turn the level-1 threshold (A) into W
-SOC_MARGIN = 5.0  # % above the end-of-discharge SOC kept in reserve
 MIN_COVER_S = 300
-
-
-def tou_sign(periods: Mapping[str, object], local_dt: datetime) -> str | None:
-    """'+' (charge), '-' (discharge) or None for the Huawei TOU period that contains local_dt.
-
-    `periods` are the attributes of sensor.batteries_tou_charging_and_discharging_periods: "Period N": "HH:MM-HH:MM/days/sign"
-    with days as ISO weekday digits (1 = Monday).
-    """
-    minute = local_dt.hour * 60 + local_dt.minute
-    day = str(local_dt.isoweekday())
-    for k, v in periods.items():
-        if not k.startswith("Period") or not isinstance(v, str) or v.count("/") != 2:
-            continue
-        span, days, sign = v.split("/")
-        a_s, b_s = span.split("-")
-        a_m = int(a_s[:2]) * 60 + int(a_s[3:])
-        b_m = int(b_s[:2]) * 60 + int(b_s[3:])
-        b_m = 1440 if b_m == 0 else b_m
-        if day in days and a_m <= minute < b_m:
-            return sign
-    return None
 
 
 def consumption_w(last: Mapping | None, cur: Mapping | None) -> float | None:
@@ -70,6 +45,9 @@ class StackInputs:
     price_surplus: float | None = None
     price_battery: float | None = None  # delivered battery price
     price_grid: float | None = None  # grid price of the next interval
+    inverter_eff: float = 0.97  # DC -> AC
+    pf_assumed: float = 0.9  # conservative power factor to turn the level-1 threshold (A) into W
+    soc_margin: float = 5.0  # % above the end-of-discharge SOC kept in reserve
 
 
 def build(inp: StackInputs, exclude_wh: float = 0.0) -> tuple[float | None, dict]:
@@ -78,21 +56,21 @@ def build(inp: StackInputs, exclude_wh: float = 0.0) -> tuple[float | None, dict
     h = INTERVAL / 3600
     if inp.pv_dc_wh is None or inp.consumption_w is None:
         return None, {"error": "missing input", "pv_dc_wh": inp.pv_dc_wh, "consumption_w": inp.consumption_w}
-    pv_ac = inp.pv_dc_wh * INVERTER_EFF
+    pv_ac = inp.pv_dc_wh * inp.inverter_eff
     cons = max(inp.consumption_w * h - exclude_wh, 0.0)
     surplus = max(pv_ac - cons, 0.0)
     deficit = max(cons - pv_ac, 0.0)
 
     eta = inp.round_trip ** 0.5
     soc = inp.soc
-    bat_energy = 0.0 if soc is None else max(soc - (inp.eod_soc + SOC_MARGIN), 0.0) / 100 * inp.capacity_wh * eta
+    bat_energy = 0.0 if soc is None else max(soc - (inp.eod_soc + inp.soc_margin), 0.0) / 100 * inp.capacity_wh * eta
     bat_ok = inp.tou == "-" and soc is not None
     pmax_wh = inp.max_discharge_w * h
     bat_base = min(deficit, pmax_wh, bat_energy) if bat_ok else 0.0
     bat_room = max(min(pmax_wh, bat_energy) - bat_base, 0.0) if bat_ok else 0.0
 
     grid_base = deficit - bat_base
-    grid_room = max(inp.grid_threshold_a * inp.voltage * PF_ASSUMED * h - grid_base, 0.0)
+    grid_room = max(inp.grid_threshold_a * inp.voltage * inp.pf_assumed * h - grid_base, 0.0)
 
     tr = [
         {"source": "pv", "wh": round(surplus, 1), "price": inp.price_surplus},
@@ -116,7 +94,7 @@ def build(inp: StackInputs, exclude_wh: float = 0.0) -> tuple[float | None, dict
         "grid_covers_base_wh": round(grid_base, 1),
         "tou_period": {"+": "charge", "-": "discharge"}.get(inp.tou or "", "unknown"),
         "battery_soc": soc,
-        "battery_reserve_soc": inp.eod_soc + SOC_MARGIN,
+        "battery_reserve_soc": inp.eod_soc + inp.soc_margin,
         "grid_threshold_a": inp.grid_threshold_a,
     }
     return (tr[0]["price"] if tr else None), info

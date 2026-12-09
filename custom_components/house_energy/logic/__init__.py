@@ -1,8 +1,8 @@
 """House energy control logic, free of Home Assistant.
 
-Pure functions and small state classes, first extracted from the pyscript controllers in ``ha/pyscript``. Every value the
-pyscript code reads from a Home Assistant state is an explicit argument here; the integration around this package does the
-reading and publishing. Nothing in this package may import ``homeassistant``.
+Pure functions and small state classes. Every value read from a Home Assistant state is an explicit argument here, every
+constant is a parameter; the integration around this package does the reading and publishing. Nothing in this
+package may import ``homeassistant``.
 """
 
 INTERVAL = 900  # seconds; the UPAC netting period and the allocator's decision interval

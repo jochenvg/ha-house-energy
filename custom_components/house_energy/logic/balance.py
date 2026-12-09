@@ -1,4 +1,4 @@
-"""Quarter-hour energy balance per source (pyscript: apps/energy_balance.py).
+"""Quarter-hour energy balance per source.
 
 The battery hides the solar surplus from the grid meter, so the parts are integrated per source. The battery is DC-coupled:
   pv      PV DC input of both inverters
