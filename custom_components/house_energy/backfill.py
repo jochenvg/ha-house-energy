@@ -92,8 +92,25 @@ async def async_realign(hass: HomeAssistant, units: dict[str, str], since: float
     return adjusted
 
 
+# the utility's readings as one installation stores them: a table with the end of each interval and the net kW
+REFERENCE_DEFAULT = {"table": "eredes", "time_column": "time", "import_column": "consumed", "export_column": "returned",
+                     "unit": "kW", "time_is": "end"}
+UNIT_FACTOR = {"kw": 0.25, "kwh": 1.0}  # kWh per quarter-hour per stored unit
+
+
+def reference_options(reference: Any) -> dict | None:
+    """The reference table options: False/None is none, True the default layout, a dict overrides the default."""
+    if not reference:
+        return None
+    opts = {**REFERENCE_DEFAULT, **(reference if isinstance(reference, dict) else {})}
+    if str(opts["unit"]).lower() not in UNIT_FACTOR or opts["time_is"] not in ("end", "start"):
+        raise ServiceValidationError("reference: unit must be kW or kWh, time_is must be end or start")
+    return opts
+
+
 async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | None, dry_run: bool,
-                         offpeak_hours: dict | None = None, prices: dict | None = None) -> dict:
+                         offpeak_hours: dict | None = None, prices: dict | None = None,
+                         reference: Any = None) -> dict:
     em = engine.emdata
     if em is None or em.db is None:
         raise ServiceValidationError("The backfill needs the meter ingest with database logging (parameters emdata_*, "
@@ -106,6 +123,16 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
         rows = await em.db.interval_sums(em.device_id, comp, None if since is None else int(since.timestamp()), until)
     except Exception as err:  # noqa: BLE001
         raise ServiceValidationError(f"Reading the database failed: {type(err).__name__}: {err}") from err
+    ref_info = None
+    if (opts := reference_options(reference)) is not None:
+        try:
+            ref_rows = await em.db.interval_reference(
+                opts["table"], opts["time_column"], opts["import_column"], opts["export_column"],
+                factor=UNIT_FACTOR[str(opts["unit"]).lower()], time_is_end=opts["time_is"] == "end",
+                since=None if since is None else int(since.timestamp()), until=until)
+        except Exception as err:  # noqa: BLE001
+            raise ServiceValidationError(f"Reading the reference table failed: {type(err).__name__}: {err}") from err
+        rows, ref_info = stl.merge_reference(rows, ref_rows)
     price_of = used = None
     if offpeak_hours:
         price_of, used = _price_of(hass, engine, offpeak_hours, prices)
@@ -122,6 +149,8 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
         "hours": len(hours), "written": False}
     if price_of is not None:
         result.update(cost=summary["cost"], compensation=summary["compensation"], prices_used=used)
+    if ref_info is not None:
+        result.update(reference_table=opts["table"], **ref_info)
     if dry_run or not rows:
         return result
     reg = er.async_get(hass)

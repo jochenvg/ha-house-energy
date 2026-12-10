@@ -21,6 +21,7 @@ from . import INTERVAL
 KEEP = 12  # intervals whose contribution is remembered, so that a later correction can replace it
 SOURCE_METER = "meter"
 SOURCE_DERIVED = "derived"
+SOURCE_REFERENCE = "reference"  # the utility's own quarter-hourly readings
 
 
 def split(net_wh: float) -> tuple[float, float]:
@@ -104,21 +105,42 @@ class Settlement:
         return s
 
 
-def from_intervals(rows: Iterable[tuple[int, float, float, int]],
+def merge_reference(meter: Iterable[tuple[int, float, float, int]], reference: Iterable[tuple[int, float, float]],
+                    ) -> tuple[list[tuple[int, float, float, int, str]], dict]:
+    """Combine the meter's quarter-hours (start epoch, import Wh, export Wh, minutes) with the utility's own readings
+    (start epoch, import kWh, export kWh, the net of the interval). The utility's reading wins for an interval that has one;
+    the meter fills the others. Returns the rows (start, import Wh, export Wh, minutes, source) in time order and the
+    counts per source."""
+    ref = {int(s): (float(i) * 1000, float(e) * 1000) for s, i, e in reference}
+    rows: dict[int, tuple[int, float, float, int, str]] = {}
+    replaced = 0
+    for start, act, ret, minutes in meter:
+        if start in ref:
+            replaced += 1
+            continue
+        rows[start] = (start, act, ret, minutes, SOURCE_METER)
+    for start, (imp, exp) in ref.items():
+        rows[start] = (start, imp, exp, INTERVAL // 60, SOURCE_REFERENCE)
+    out = [rows[k] for k in sorted(rows)]
+    return out, {"from_reference": len(ref), "from_meter": len(out) - len(ref), "meter_intervals_replaced": replaced}
+
+
+def from_intervals(rows: Iterable[tuple],
                    price_of: Callable[[int], tuple[float, float]] | None = None,
                    ) -> tuple[Settlement, list[tuple[int, float, float, float, float]], dict]:
     """The settlement of a history of quarter-hours: rows are (interval start epoch, import Wh, export Wh, minutes) as the
-    meter's minute records sum up; `price_of(start epoch)` gives (import price, export price). Returns the settlement
+    meter's minute records sum up, optionally followed by the source; `price_of(start epoch)` gives (import price, export
+    price). Returns the settlement
     (with the last intervals as its window), the cumulative (billed kWh, credited kWh, cost, compensation) at the end of
     each hour that has intervals [(hour start epoch, import, export, cost, compensation)], and a summary."""
     s = Settlement()
     hours: dict[int, tuple[float, float, float, float]] = {}
     n = incomplete = 0
     first = last = None
-    for start, act, ret, minutes in sorted(rows):
+    for start, act, ret, minutes, *rest in sorted(rows, key=lambda r: r[0]):
         complete = minutes >= INTERVAL // 60
         iso = datetime.fromtimestamp(start, tz=UTC).isoformat()
-        s.apply(iso, act - ret, SOURCE_METER, complete, price_of(start) if price_of else None)
+        s.apply(iso, act - ret, rest[0] if rest else SOURCE_METER, complete, price_of(start) if price_of else None)
         hours[start // 3600 * 3600] = (s.import_kwh, s.export_kwh, s.cost, s.compensation)
         n += 1
         incomplete += 0 if complete else 1

@@ -74,3 +74,16 @@ def test_from_intervals_prices_each_interval_and_accumulates_per_hour():
     s, hours, summary = st.from_intervals(rows, prices)
     assert hours == [(t, 0.5, 0.2, 0.05, 0.01), (t + 3600, 1.5, 0.2, 0.25, 0.01)]
     assert (summary["cost"], summary["compensation"]) == (0.25, 0.01)
+
+
+def test_the_utilitys_readings_win_where_they_exist_and_the_meter_fills_the_rest():
+    t = 1_700_000_400 // 900 * 900
+    meter = [(t, 800.0, 0.0, 15), (t + 900, 0.0, 300.0, 15), (t + 1800, 500.0, 0.0, 15)]
+    reference = [(t, 1.0, 0.0), (t + 900, 0.0, 0.4)]  # kWh: the utility read more than the meter
+    rows, counts = st.merge_reference(meter, reference)
+    assert counts == {"from_reference": 2, "from_meter": 1, "meter_intervals_replaced": 2}
+    assert [(r[0], r[1], r[2], r[4]) for r in rows] == [(t, 1000.0, 0.0, "reference"), (t + 900, 0.0, 400.0, "reference"),
+                                                       (t + 1800, 500.0, 0.0, "meter")]
+    s, hours, summary = st.from_intervals(rows)
+    assert (summary["import_kwh"], summary["export_kwh"], summary["incomplete"]) == (1.5, 0.4, 0)
+    assert s.contrib[next(iter(s.contrib))][2] == "reference"

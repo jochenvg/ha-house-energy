@@ -108,7 +108,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
         from .backfill import async_backfill  # noqa: PLC0415
 
         return await async_backfill(hass, _entry(hass).runtime_data, call.data.get("since"), call.data["dry_run"],
-                                    call.data.get("offpeak_hours"), call.data.get("prices"))
+                                    call.data.get("offpeak_hours"), call.data.get("prices"),
+                                    call.data.get("reference"))
 
     async def backfill_production(call: ServiceCall) -> ServiceResponse:
         from .backfill import async_backfill_production  # noqa: PLC0415
@@ -136,7 +137,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vol.Optional("cost"): dict, vol.Optional("last_activity"): cv.string, vol.Optional("last_activity_entity"): cv.string}))
     reg(c.DOMAIN, "backfill_billing", backfill_billing, supports_response=SupportsResponse.ONLY, schema=vol.Schema({
         vol.Optional("since"): cv.datetime, vol.Optional("dry_run", default=True): cv.boolean,
-        vol.Optional("offpeak_hours"): dict, vol.Optional("prices"): dict}))
+        vol.Optional("offpeak_hours"): dict, vol.Optional("prices"): dict,
+        vol.Optional("reference"): vol.Any(bool, dict)}))
     reg(c.DOMAIN, "backfill_production", backfill_production, supports_response=SupportsResponse.ONLY, schema=vol.Schema({
         vol.Optional("since"): cv.datetime, vol.Optional("dry_run", default=True): cv.boolean}))
     reg(c.DOMAIN, "export_config", export, supports_response=SupportsResponse.ONLY, schema=vol.Schema({}))

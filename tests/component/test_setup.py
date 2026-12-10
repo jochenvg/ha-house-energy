@@ -183,19 +183,24 @@ async def test_the_running_power_is_a_parameter(hass):
 
 
 class _FakeDb:
-    def __init__(self, rows):
-        self.rows, self.args = rows, None
+    def __init__(self, rows, reference=None):
+        self.rows, self.args, self.reference, self.reference_args = rows, None, reference or [], None
+
+    async def interval_reference(self, *names, **options):
+        self.reference_args = (names, options)
+        return self.reference
 
     async def interval_sums(self, device, component, since, until):
         self.args = (device, component, since, until)
         return self.rows
 
 
-def _with_meter(e, rows):
+def _with_meter(e, rows, reference=None):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    e.emdata = SimpleNamespace(db=_FakeDb(rows), device_id="shelly1", accounting=SimpleNamespace(channels={"em1data:0": "grid"}),
+    e.emdata = SimpleNamespace(db=_FakeDb(rows, reference), device_id="shelly1",
+                               accounting=SimpleNamespace(channels={"em1data:0": "grid"}),
                                async_close=AsyncMock(), stop=lambda: None)
     return e.emdata.db
 
@@ -323,3 +328,38 @@ async def test_backfill_production_reports_a_dry_run_and_writes_hourly_statistic
     sid, stats = imported[0]
     assert sid == "sensor.house_energy_pv_production_dc_before_the_battery" and [s["sum"] for s in stats] == [1.0, 3.5, 4.0]
     assert e.house.production.total_kwh == 4.0 and e.house.production.floor is not None
+
+
+async def test_backfill_billing_uses_the_utilitys_readings_where_a_reference_table_has_them(hass):
+    _, e, _ = await setup_house(hass)
+    t = 1_700_000_400 // 900 * 900
+    db = _with_meter(e, [(t, 800.0, 0.0, 15), (t + 900, 800.0, 0.0, 15)], reference=[(t, 1.0, 0.0)])
+    res = await hass.services.async_call(DOMAIN, "backfill_billing", {"reference": True}, blocking=True, return_response=True)
+    assert res["from_reference"] == 1 and res["from_meter"] == 1 and res["meter_intervals_replaced"] == 1
+    assert res["billed_import_kwh"] == 1.8 and res["reference_table"] == "eredes"  # 1.0 (utility) + 0.8 (meter)
+    names, options = db.reference_args
+    assert names == ("eredes", "time", "consumed", "returned") and options["factor"] == 0.25 and options["time_is_end"] is True
+    res = await hass.services.async_call(DOMAIN, "backfill_billing", {}, blocking=True, return_response=True)
+    assert res["billed_import_kwh"] == 1.6 and "reference_table" not in res  # without the option: the meter only
+
+
+async def test_the_reference_table_options_are_checked(hass):
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    from custom_components.house_energy.backfill import reference_options
+
+    assert reference_options(None) is None and reference_options(False) is None
+    assert reference_options({"unit": "kWh", "time_is": "start"})["table"] == "eredes"
+    with pytest.raises(ServiceValidationError):
+        reference_options({"unit": "MW"})
+
+
+async def test_table_and_column_names_are_not_put_into_a_query_unchecked():
+    import pytest
+
+    from custom_components.house_energy.db import Database
+
+    with pytest.raises(ValueError, match="letters"):
+        await Database("postgres://x").interval_reference(
+            'eredes"; DROP TABLE x; --', "time", "a", "b", factor=1, time_is_end=True, since=None, until=1)

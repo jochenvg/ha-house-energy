@@ -174,7 +174,11 @@ after the write the sums are compared with the states and adjusted (`recorder` a
 default) only reports intervals, incomplete intervals, the period and the totals. Given `offpeak_hours` (a weekly
 schedule in the shape of a Home Assistant schedule helper, local time) it also prices every interval (off-peak or peak by
 that schedule, the current price settings unless `prices` {offpeak, peak, surplus} is given) and writes the cost statistics:
-the recorder keeps the tariff schedule's own history only for a few days, and the past prices are assumed unchanged. Quarter-hours the integration missed while
+With `reference` (true, or a table layout: `table`, `time_column`, `import_column`, `export_column`, `unit` kW or kWh,
+`time_is` end or start; the default is the `eredes` table of the e-redes download: the end of each interval, the net kW) the
+utility's own quarter-hourly readings replace the meter's figure for every interval that has one, and the meter fills the
+rest (the readings come days after the fact: run the backfill again when new ones are added). The meter reads a few percent
+low against the utility's, so the utility's readings are the ones to bill on. The recorder keeps the tariff schedule's own history only for a few days, and the past prices are assumed unchanged. Quarter-hours the integration missed while
 it was down are not counted live; run the backfill again to recount them.
 
 ### PV production
