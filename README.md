@@ -51,7 +51,7 @@ commanded (overload protection excepted: it is safety).
 ## Services
 
 `start_load`, `stop_load` (through the safety gate, for your own automations), `clear_bar`, `house_seed`, `export_config`,
-`import_config`, `backfill_billing`.
+`import_config`, `backfill_billing`, `backfill_production`.
 
 ## Energy dashboard: what you are billed
 
@@ -62,6 +62,10 @@ the stored minute records (run it with `dry_run: true` first and compare the tot
 **Grid import cost** and **Grid export compensation** sensors the dashboard shows what each quarter-hour cost or paid
 (use them as the grid source's cost and compensation); `backfill_billing` can price the history too when given the
 `offpeak_hours` of your tariff (a weekly schedule, as a schedule helper stores it).
+
+**PV production (DC, before the battery)** is the solar source to use in the Energy dashboard on a system with a battery
+(the inverters' AC output also carries the battery's discharge). `house_energy.backfill_production` rebuilds its history from
+the statistics of the `pv_power` role.
 
 ## Develop
 

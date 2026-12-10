@@ -177,6 +177,17 @@ that schedule, the current price settings unless `prices` {offpeak, peak, surplu
 the recorder keeps the tariff schedule's own history only for a few days, and the past prices are assumed unchanged. Quarter-hours the integration missed while
 it was down are not counted live; run the backfill again to recount them.
 
+### PV production
+
+The Energy dashboard's solar source must be what the panels produce. On a system with a battery the inverters' AC output
+is not that: it carries the battery's discharge and lacks the PV energy that charged the battery, so using it double counts
+the discharge next to the battery source. **PV production (DC, before the battery)** (`logic/production.py`) adds up the
+energy balance's `pv_dc` (the PV input power integrated per quarter-hour) of each finished quarter-hour once, in kWh
+(`state_class: total`); use it as the solar source, with the role `pv_power` as its power. `house_energy.backfill_production`
+rebuilds the history from the hourly statistics of that PV power (mean W x 1 h = Wh, complete hours only, hours the recorder
+has no value for count as zero and are reported) and sets the running total; the sensor counts live from the end of the
+backfilled hours. The sums are aligned afterwards as for the billing sensors.
+
 ## 4. Persistence
 
 | Store | Content |
@@ -208,6 +219,7 @@ configuration (`house_energy.import_config`, roles + parameters + devices), then
 | `clear_bar` | remove a bar from a load |
 | `house_seed` | set the battery cost model and the last activity explicitly |
 | `export_config`, `import_config` | the whole configuration (roles, parameters, devices) as JSON |
+| `backfill_production` | rebuild the PV production sensor's history from the statistics of the PV power |
 | `backfill_billing` | rebuild the billing sensors' history from the meter minute records in the database (`dry_run` first) |
 
 ## 8. Testing

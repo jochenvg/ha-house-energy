@@ -24,6 +24,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, NOT_AVAILABLE
 from .logic import prices as pr
+from .logic import production as prod
 from .logic import settlement as stl
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ class House:
         self.cost: dict = {}  # the battery cost model's state
         self.activity: dict = {}  # {"last_activity": iso, "last_activity_entity": eid}
         self.settlement = stl.Settlement()  # what the grid bills: the net of each quarter-hour
+        self.production = prod.Production()  # PV production (DC), before the battery
         self.price_log: dict[str, tuple[float, float]] = {}  # interval start -> (import price, export price) when it began
         self.sources: list[str] = []
         self._store: Store = Store(self.hass, 1, f"{DOMAIN}.house")
@@ -53,9 +55,11 @@ class House:
         self.cost = dict(stored.get("cost") or {})
         self.activity = dict(stored.get("activity") or {})
         self.settlement = stl.Settlement.from_dict(stored.get("settlement"))
+        self.production = prod.Production.from_dict(stored.get("production"))
 
     def _payload(self) -> dict:
-        return {"cost": self.cost, "activity": self.activity, "settlement": self.settlement.to_dict()}
+        return {"cost": self.cost, "activity": self.activity, "settlement": self.settlement.to_dict(),
+                "production": self.production.to_dict()}
 
     def _save(self) -> None:
         self._store.async_delay_save(self._payload, 10)
@@ -148,6 +152,17 @@ class House:
         if self.settlement.apply_all(stl.choose(meter, derived), self._price_of):
             self._save()
             self._changed()
+
+    def settle_production(self, derived: list[dict]) -> None:
+        if self.production.apply_all(derived):
+            self._save()
+            self._changed()
+
+    def set_production(self, production: prod.Production) -> None:
+        self.production = production
+        self.settle_production(self.e.balance.history)  # the quarter-hours since the backfill's floor
+        self._save()
+        self._changed()
 
     def set_settlement(self, settlement: stl.Settlement) -> None:
         self.settlement = settlement

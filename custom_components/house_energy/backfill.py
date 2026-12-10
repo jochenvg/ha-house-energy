@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .logic import INTERVAL
+from .logic import production as prod
 from .logic import settlement as stl
 
 if TYPE_CHECKING:
@@ -153,4 +154,48 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
     result["written"] = True
     _LOGGER.warning("Billing backfill: %s intervals, %s hours; billed %s kWh, credited %s kWh", result["intervals"],
                     result["hours"], result["billed_import_kwh"], result["credited_export_kwh"])
+    return result
+
+
+async def async_backfill_production(hass: HomeAssistant, engine: Engine, since: datetime | None, dry_run: bool) -> dict:
+    """Rebuild the PV production sensor's history from the hourly statistics of the PV power (mean W x 1 h = Wh)."""
+    pv = engine.role("pv_power")
+    if not pv:
+        raise ServiceValidationError("The PV production needs the role pv_power (the PV input power of the inverters).")
+    until = int(dt_util.utcnow().timestamp() // 3600 * 3600)  # complete hours only
+    start = since or datetime(2000, 1, 1, tzinfo=UTC)
+    stats = await engine.statistics(start, datetime.fromtimestamp(until, tz=UTC), [pv])
+    if stats is None:
+        raise ServiceValidationError("The recorder is not available.")
+    total, cumulative, summary = prod.cumulate(stats.get(pv) or [], until)
+    iso = lambda t: None if t is None else datetime.fromtimestamp(t, tz=UTC).isoformat()  # noqa: E731
+    result = {"dry_run": dry_run, "source": pv, "hours": summary["hours"], "missing_hours": summary["missing_hours"],
+              "first_hour": iso(summary["first"]), "last_hour": iso(summary["last"]), "production_kwh": summary["kwh"],
+              "written": False}
+    if dry_run or not cumulative:
+        return result
+    sensor_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{engine.entry.entry_id}_pv_production")
+    if not sensor_id:
+        raise ServiceValidationError("The PV production sensor is not registered yet; try again after the next restart.")
+    from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+    from homeassistant.components.recorder.models import StatisticData  # noqa: PLC0415
+    from homeassistant.components.recorder.statistics import async_import_statistics  # noqa: PLC0415
+
+    done = asyncio.Event()
+    get_instance(hass).async_clear_statistics([sensor_id], on_done=done.set)
+    await asyncio.wait_for(done.wait(), 60)
+    stats_rows = [StatisticData(start=datetime.fromtimestamp(h, tz=UTC), state=round(k, 3), sum=round(k, 3))
+                  for h, k in cumulative]
+    async_import_statistics(hass, _metadata(sensor_id), stats_rows)
+    engine.house.set_production(prod.Production(total_kwh=total, floor=iso(until)))
+    t0 = dt_util.utcnow().timestamp()
+
+    async def realign(_now: Any) -> None:
+        try:
+            await async_realign(hass, {sensor_id: "kWh"}, t0)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("PV production backfill: aligning the sums failed")
+    async_call_later(hass, REALIGN_DELAY, realign)
+    result["written"] = True
+    _LOGGER.warning("PV production backfill: %s hours from %s, %s kWh", result["hours"], pv, result["production_kwh"])
     return result
