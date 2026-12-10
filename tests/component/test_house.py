@@ -191,3 +191,18 @@ async def test_the_cost_sensors_price_each_quarter_hour_at_the_prices_it_began_w
     s = hass.states.get(COST)
     assert s.attributes["unit_of_measurement"] == hass.config.currency and s.attributes["device_class"] == "monetary"
     assert s.attributes["state_class"] == "total"
+
+
+async def test_the_pv_production_sensor_adds_up_the_finished_quarter_hours(hass):
+    _, e, _ = await setup_house(hass)
+    e.house.settle_production([{"interval_start": "2026-12-10T12:00:00+00:00", "pv_dc": 1200.0},
+                               {"interval_start": "2026-12-10T12:15:00+00:00", "pv_dc": 1300.0}])
+    await hass.async_block_till_done()
+    s = hass.states.get("sensor.house_energy_pv_production_dc_before_the_battery")
+    assert float(s.state) == 2.5 and s.attributes["state_class"] == "total" and s.attributes["unit_of_measurement"] == "kWh"
+    await e.house.async_flush()
+    from custom_components.house_energy.house import House
+
+    again = House(e)
+    await again.async_load()
+    assert again.production.total_kwh == 2.5

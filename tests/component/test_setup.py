@@ -298,3 +298,28 @@ async def test_the_backfill_realigns_a_sum_that_restarted_from_zero(hass):
     assert (sid, round(missing, 3), unit) == ("sensor.a", 693.794, "kWh")
     assert start.minute == 0 and start.second == 0  # from the hour of the backfill
     instance.async_adjust_statistics.assert_called_once()
+
+
+async def test_backfill_production_reports_a_dry_run_and_writes_hourly_statistics(hass):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    _, e, _ = await setup_house(hass)
+    t = 1_700_000_400 // 3600 * 3600
+    e.statistics = AsyncMock(return_value={"sensor.t_pv_power": [{"start": t, "mean": 1000.0}, {"start": t + 3600, "mean": 2500.0},
+                                                                  {"start": t + 3 * 3600, "mean": 500.0}]})
+    res = await hass.services.async_call(DOMAIN, "backfill_production", {}, blocking=True, return_response=True)
+    assert res["dry_run"] is True and res["written"] is False and res["hours"] == 3 and res["missing_hours"] == 1
+    assert res["production_kwh"] == 4.0 and res["source"] == "sensor.t_pv_power" and e.house.production.total_kwh == 0.0
+    imported = []
+    recorder = MagicMock()
+    recorder.async_clear_statistics.side_effect = lambda ids, on_done=None: on_done()
+    with patch("homeassistant.components.recorder.get_instance", return_value=recorder), \
+            patch("custom_components.house_energy.backfill.async_call_later"), \
+            patch("homeassistant.components.recorder.statistics.async_import_statistics",
+                  side_effect=lambda hass_, meta, stats: imported.append((meta["statistic_id"], list(stats)))):
+        res = await hass.services.async_call(DOMAIN, "backfill_production", {"dry_run": False}, blocking=True,
+                                             return_response=True)
+    assert res["written"] is True
+    sid, stats = imported[0]
+    assert sid == "sensor.house_energy_pv_production_dc_before_the_battery" and [s["sum"] for s in stats] == [1.0, 3.5, 4.0]
+    assert e.house.production.total_kwh == 4.0 and e.house.production.floor is not None

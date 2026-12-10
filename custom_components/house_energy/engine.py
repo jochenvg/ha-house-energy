@@ -390,6 +390,7 @@ class Engine:
             if self.balance.istart is not None:
                 self.house.record_price(iso(self.balance.istart))
             self.house.settle(self.meter_history("grid"), self.balance.history)
+            self.house.settle_production(self.balance.history)
             self.stack = self.build_stack(self.now())
             self._interval_closed()
         except Exception:
