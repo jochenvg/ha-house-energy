@@ -34,6 +34,19 @@ def next_interval_start(now: datetime) -> datetime:
     return now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + timedelta(minutes=15)
 
 
+def _seconds(clock: str) -> int:
+    h, m, s = (int(x) for x in str(clock).split(":")[:3] + ["0", "0"][: max(0, 3 - len(str(clock).split(":")))])
+    return h * 3600 + m * 60 + s
+
+
+def offpeak_at(week: dict, local: datetime) -> bool:
+    """Is the local time inside an off-peak block of a weekly schedule {"monday": [{"from": "00:00:00", "to": "08:00:00"}]}
+    (the shape of a Home Assistant schedule helper; "24:00:00" is the end of the day)?"""
+    day = local.strftime("%A").lower()
+    t = local.hour * 3600 + local.minute * 60 + local.second
+    return any(_seconds(b["from"]) <= t < _seconds(b["to"]) for b in (week.get(day) or []))
+
+
 def offpeak_next(now: datetime, offpeak_now: bool, next_event: datetime | None) -> bool:
     flips = next_event is not None and next_event <= next_interval_start(now)
     return offpeak_now != flips

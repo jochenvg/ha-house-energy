@@ -25,15 +25,17 @@ if TYPE_CHECKING:
     from .engine import Engine
 
 _LOGGER = logging.getLogger(__name__)
-SENSORS = {"billed_import": 0, "credited_export": 1}  # key -> position in the (import, export) pair
+# sensor key -> position of its cumulative value in an hour row (start, import kWh, export kWh, cost, compensation)
+SENSORS = {"billed_import": 1, "credited_export": 2}
+COST_SENSORS = {"billed_import_cost": 3, "credited_export_compensation": 4}
 SAFETY_LAG = 120  # seconds: the newest interval needs its last records
 
 
-def _metadata(statistic_id: str) -> dict[str, Any]:
+def _metadata(statistic_id: str, unit: str = "kWh") -> dict[str, Any]:
     from homeassistant.components.recorder.models import StatisticMetaData  # noqa: PLC0415
 
     meta: dict[str, Any] = {"has_sum": True, "name": None, "source": "recorder", "statistic_id": statistic_id,
-                            "unit_of_measurement": "kWh"}
+                            "unit_of_measurement": unit}
     keys = getattr(StatisticMetaData, "__annotations__", {})
     if "has_mean" in keys:
         meta["has_mean"] = False
@@ -42,11 +44,27 @@ def _metadata(statistic_id: str) -> dict[str, Any]:
 
         meta["mean_type"] = StatisticMeanType.NONE
     if "unit_class" in keys:
-        meta["unit_class"] = "energy"
+        meta["unit_class"] = "energy" if unit == "kWh" else None
     return meta
 
 
-async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | None, dry_run: bool) -> dict:
+def _price_of(hass: HomeAssistant, engine: Engine, offpeak_hours: dict, prices: dict | None):
+    """(import price, export price) of a quarter-hour by its start: off-peak by the weekly schedule given (local time),
+    the prices given or, by default, the current price settings."""
+    from .logic.prices import offpeak_at  # noqa: PLC0415
+
+    s = engine.settings
+    p = {"offpeak": s.num("price_offpeak"), "peak": s.num("price_peak"), "surplus": s.num("price_surplus"), **(prices or {})}
+    tz = dt_util.get_default_time_zone()
+
+    def price_of(start: int) -> tuple[float, float]:
+        off = offpeak_at(offpeak_hours, datetime.fromtimestamp(start, tz=tz))
+        return float(p["offpeak"] if off else p["peak"]), float(p["surplus"])
+    return price_of, p
+
+
+async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | None, dry_run: bool,
+                         offpeak_hours: dict | None = None, prices: dict | None = None) -> dict:
     em = engine.emdata
     if em is None or em.db is None:
         raise ServiceValidationError("The backfill needs the meter ingest with database logging (parameters emdata_*, "
@@ -59,7 +77,13 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
         rows = await em.db.interval_sums(em.device_id, comp, None if since is None else int(since.timestamp()), until)
     except Exception as err:  # noqa: BLE001
         raise ServiceValidationError(f"Reading the database failed: {type(err).__name__}: {err}") from err
-    settlement, hours, summary = stl.from_intervals(rows)
+    price_of = used = None
+    if offpeak_hours:
+        price_of, used = _price_of(hass, engine, offpeak_hours, prices)
+    settlement, hours, summary = stl.from_intervals(rows, price_of)
+    if price_of is None:  # no prices given: the cost totals the sensors already have stay as they are
+        old = engine.house.settlement
+        settlement.cost, settlement.compensation = old.cost, old.compensation
     hours = [h for h in hours if h[0] + 3600 <= until]  # complete hours only; the hour in progress stays with the live sensor
     result = {
         "dry_run": dry_run, "channel": comp, "intervals": summary["intervals"], "incomplete_intervals": summary["incomplete"],
@@ -67,10 +91,13 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
         "last_interval": None if summary["last"] is None else datetime.fromtimestamp(summary["last"], tz=UTC).isoformat(),
         "billed_import_kwh": summary["import_kwh"], "credited_export_kwh": summary["export_kwh"],
         "hours": len(hours), "written": False}
+    if price_of is not None:
+        result.update(cost=summary["cost"], compensation=summary["compensation"], prices_used=used)
     if dry_run or not rows:
         return result
     reg = er.async_get(hass)
-    ids = {key: reg.async_get_entity_id("sensor", DOMAIN, f"{engine.entry.entry_id}_{key}") for key in SENSORS}
+    sensors = {**SENSORS, **(COST_SENSORS if price_of is not None else {})}
+    ids = {key: reg.async_get_entity_id("sensor", DOMAIN, f"{engine.entry.entry_id}_{key}") for key in sensors}
     if not all(ids.values()):
         raise ServiceValidationError("The billing sensors are not registered yet; try again after the next restart.")
     from homeassistant.components.recorder import get_instance  # noqa: PLC0415
@@ -80,10 +107,11 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
     done = asyncio.Event()
     get_instance(hass).async_clear_statistics(list(ids.values()), on_done=done.set)  # the live rows would clash
     await asyncio.wait_for(done.wait(), 60)
-    for key, i in SENSORS.items():
-        stats = [StatisticData(start=datetime.fromtimestamp(h[0], tz=UTC), state=round(h[1 + i], 3), sum=round(h[1 + i], 3))
+    for key, i in sensors.items():
+        digits = 3 if key in SENSORS else 2
+        stats = [StatisticData(start=datetime.fromtimestamp(h[0], tz=UTC), state=round(h[i], digits), sum=round(h[i], digits))
                  for h in hours]
-        async_import_statistics(hass, _metadata(ids[key]), stats)
+        async_import_statistics(hass, _metadata(ids[key], "kWh" if key in SENSORS else hass.config.currency), stats)
     engine.house.set_settlement(settlement)
     result["written"] = True
     _LOGGER.warning("Billing backfill: %s intervals, %s hours; billed %s kWh, credited %s kWh", result["intervals"],

@@ -4,14 +4,15 @@ Electricity is settled per 15-minute interval (aligned to :00/:15/:30/:45): insi
 consumption, and only the net is paid for (net > 0: billed import) or credited (net < 0: credited export). Home Assistant's
 Energy dashboard adds up the raw import and export counters instead, which never nets inside an interval.
 
-`Settlement` keeps two running totals that the Energy dashboard can use (billed import, credited export; kWh). Each
+`Settlement` keeps four running totals that the Energy dashboard can use (billed import and credited export in kWh, and
+their cost and compensation in the currency, each interval at the price in force when it started). Each
 interval is counted once; an interval that is closed again with better data (a late meter record) replaces its earlier
 contribution, so the totals follow the corrected figure (a total, not a strictly increasing counter).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -51,20 +52,28 @@ def choose(meter: Sequence[Mapping], derived: Sequence[Mapping]) -> list[tuple[s
 class Settlement:
     import_kwh: float = 0.0
     export_kwh: float = 0.0
+    cost: float = 0.0  # currency: billed import x the price in force
+    compensation: float = 0.0  # currency: credited export x the export price
     last_start: str | None = None  # the newest interval counted
     last_source: str | None = None
     incomplete: int = 0  # intervals in the window that are still counted from incomplete data
-    contrib: dict[str, list] = field(default_factory=dict)  # start -> [import kWh, export kWh, source, complete]
+    # start -> [import kWh, export kWh, source, complete, cost, compensation]
+    contrib: dict[str, list] = field(default_factory=dict)
 
-    def apply(self, start: str, net_wh: float, source: str, complete: bool = True) -> bool:
-        """Count (or recount) one interval. True when the totals changed."""
+    def apply(self, start: str, net_wh: float, source: str, complete: bool = True,
+              prices: tuple[float, float] | None = None) -> bool:
+        """Count (or recount) one interval at (import price, export price). True when the totals changed."""
         imp, exp = split(net_wh)
+        p_in, p_out = prices or (0.0, 0.0)
+        cost, comp = round(imp * p_in, 6), round(exp * p_out, 6)
         prev = self.contrib.get(start)
-        if prev is not None and prev[0] == imp and prev[1] == exp and prev[3] == complete:
+        if prev is not None and prev[:2] == [imp, exp] and prev[3] == complete and prev[4:6] == [cost, comp]:
             return False
         self.import_kwh = round(self.import_kwh - (prev[0] if prev else 0.0) + imp, 6)  # rounded: no float drift
         self.export_kwh = round(self.export_kwh - (prev[1] if prev else 0.0) + exp, 6)
-        self.contrib[start] = [imp, exp, source, complete]
+        self.cost = round(self.cost - (prev[4] if prev else 0.0) + cost, 6)
+        self.compensation = round(self.compensation - (prev[5] if prev else 0.0) + comp, 6)
+        self.contrib[start] = [imp, exp, source, complete, cost, comp]
         for old in sorted(self.contrib)[:-KEEP]:
             del self.contrib[old]
         if self.last_start is None or start >= self.last_start:
@@ -72,42 +81,50 @@ class Settlement:
         self.incomplete = sum(1 for v in self.contrib.values() if not v[3])
         return True
 
-    def apply_all(self, chosen: Iterable[tuple[str, float, str, bool]]) -> bool:
+    def apply_all(self, chosen: Iterable[tuple[str, float, str, bool]],
+                  price_of: Callable[[str], tuple[float, float] | None] | None = None) -> bool:
         changed = False
         for start, net, source, complete in chosen:
-            changed = self.apply(start, net, source, complete) or changed
+            changed = self.apply(start, net, source, complete, price_of(start) if price_of else None) or changed
         return changed
 
     def to_dict(self) -> dict:
         return {"import_kwh": round(self.import_kwh, 6), "export_kwh": round(self.export_kwh, 6),
-                "last_start": self.last_start, "last_source": self.last_source, "contrib": self.contrib}
+                "cost": round(self.cost, 6), "compensation": round(self.compensation, 6), "last_start": self.last_start,
+                "last_source": self.last_source, "contrib": self.contrib}
 
     @classmethod
     def from_dict(cls, data: Mapping | None) -> Settlement:
         data = data or {}
-        s = cls(float(data.get("import_kwh") or 0.0), float(data.get("export_kwh") or 0.0), data.get("last_start"),
-                data.get("last_source"), contrib={k: list(v) for k, v in (data.get("contrib") or {}).items()})
+        contrib = {k: (list(v) + [0.0, 0.0])[:6] if len(v) < 6 else list(v) for k, v in (data.get("contrib") or {}).items()}
+        s = cls(float(data.get("import_kwh") or 0.0), float(data.get("export_kwh") or 0.0),
+                float(data.get("cost") or 0.0), float(data.get("compensation") or 0.0), data.get("last_start"),
+                data.get("last_source"), contrib=contrib)
         s.incomplete = sum(1 for v in s.contrib.values() if not v[3])
         return s
 
 
-def from_intervals(rows: Iterable[tuple[int, float, float, int]]) -> tuple[Settlement, list[tuple[int, float, float]], dict]:
+def from_intervals(rows: Iterable[tuple[int, float, float, int]],
+                   price_of: Callable[[int], tuple[float, float]] | None = None,
+                   ) -> tuple[Settlement, list[tuple[int, float, float, float, float]], dict]:
     """The settlement of a history of quarter-hours: rows are (interval start epoch, import Wh, export Wh, minutes) as the
-    meter's minute records sum up. Returns the settlement (with the last intervals as its window), the cumulative
-    (billed, credited) kWh at the end of each hour that has intervals [(hour start epoch, import, export)], and a summary."""
+    meter's minute records sum up; `price_of(start epoch)` gives (import price, export price). Returns the settlement
+    (with the last intervals as its window), the cumulative (billed kWh, credited kWh, cost, compensation) at the end of
+    each hour that has intervals [(hour start epoch, import, export, cost, compensation)], and a summary."""
     s = Settlement()
-    hours: dict[int, tuple[float, float]] = {}
+    hours: dict[int, tuple[float, float, float, float]] = {}
     n = incomplete = 0
     first = last = None
     for start, act, ret, minutes in sorted(rows):
         complete = minutes >= INTERVAL // 60
         iso = datetime.fromtimestamp(start, tz=UTC).isoformat()
-        s.apply(iso, act - ret, SOURCE_METER, complete)
-        hours[start // 3600 * 3600] = (s.import_kwh, s.export_kwh)
+        s.apply(iso, act - ret, SOURCE_METER, complete, price_of(start) if price_of else None)
+        hours[start // 3600 * 3600] = (s.import_kwh, s.export_kwh, s.cost, s.compensation)
         n += 1
         incomplete += 0 if complete else 1
         first = start if first is None else first
         last = start
     summary = {"intervals": n, "incomplete": incomplete, "first": first, "last": last,
-               "import_kwh": round(s.import_kwh, 3), "export_kwh": round(s.export_kwh, 3)}
-    return s, [(h, v[0], v[1]) for h, v in sorted(hours.items())], summary
+               "import_kwh": round(s.import_kwh, 3), "export_kwh": round(s.export_kwh, 3),
+               "cost": round(s.cost, 2), "compensation": round(s.compensation, 2)}
+    return s, [(h, *v) for h, v in sorted(hours.items())], summary

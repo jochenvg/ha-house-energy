@@ -40,6 +40,7 @@ class House:
         self.cost: dict = {}  # the battery cost model's state
         self.activity: dict = {}  # {"last_activity": iso, "last_activity_entity": eid}
         self.settlement = stl.Settlement()  # what the grid bills: the net of each quarter-hour
+        self.price_log: dict[str, tuple[float, float]] = {}  # interval start -> (import price, export price) when it began
         self.sources: list[str] = []
         self._store: Store = Store(self.hass, 1, f"{DOMAIN}.house")
         self._unsub: list[Callable[[], None]] = []
@@ -132,9 +133,19 @@ class House:
         self._changed()
 
     # ---- billing: the net of each quarter-hour
+    def record_price(self, interval_start: str) -> None:
+        """The prices in force when a quarter-hour began (the first look at it): it is billed at those."""
+        if interval_start not in self.price_log:
+            self.price_log[interval_start] = (self.grid_now()[0], self.e.settings.num("price_surplus"))
+            for old in sorted(self.price_log)[:-stl.KEEP]:
+                del self.price_log[old]
+
+    def _price_of(self, interval_start: str) -> tuple[float, float]:
+        return self.price_log.get(interval_start) or (self.grid_now()[0], self.e.settings.num("price_surplus"))
+
     def settle(self, meter: list[dict], derived: list[dict]) -> None:
         """Count the finished quarter-hours (the meter's when complete, else derived from the power sensors)."""
-        if self.settlement.apply_all(stl.choose(meter, derived)):
+        if self.settlement.apply_all(stl.choose(meter, derived), self._price_of):
             self._save()
             self._changed()
 

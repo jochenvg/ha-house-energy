@@ -44,5 +44,33 @@ def test_from_intervals_builds_the_cumulative_totals_per_hour():
     s, hours, summary = st.from_intervals(rows)
     assert summary["intervals"] == 4 and summary["incomplete"] == 1
     assert (summary["import_kwh"], summary["export_kwh"]) == (0.7, 0.7)  # 0.5 + 0.2, 0.2 + 0.5
-    assert hours == [(t, 0.7, 0.2), (t + 3600, 0.7, 0.7)]
+    assert hours == [(t, 0.7, 0.2, 0.0, 0.0), (t + 3600, 0.7, 0.7, 0.0, 0.0)]  # no prices given: no cost
     assert s.contrib and s.last_start is not None
+
+
+def test_each_interval_is_priced_at_the_prices_in_force_and_a_correction_reprices_it():
+    s = st.Settlement()
+    s.apply("a", 1000.0, "meter", True, (0.19, 0.06))  # 1 kWh bought at the peak price
+    s.apply("b", -500.0, "meter", True, (0.11, 0.06))  # 0.5 kWh sold
+    assert (s.cost, s.compensation) == (0.19, 0.03)
+    s.apply("a", 400.0, "meter", True, (0.19, 0.06))  # a late record: only 0.4 kWh were bought
+    assert (round(s.cost, 6), round(s.compensation, 6)) == (0.076, 0.03)
+    again = st.Settlement.from_dict(s.to_dict())
+    assert (again.cost, again.compensation) == (s.cost, s.compensation)
+
+
+def test_a_stored_window_without_costs_still_loads():
+    old = {"import_kwh": 1.0, "export_kwh": 0.5, "last_start": "a", "last_source": "meter",
+           "contrib": {"a": [1.0, 0.0, "meter", True]}}
+    s = st.Settlement.from_dict(old)
+    assert s.cost == 0.0 and s.contrib["a"] == [1.0, 0.0, "meter", True, 0.0, 0.0]
+    assert s.apply("a", 1000.0, "meter", True, (0.2, 0.05)) is True and s.cost == 0.2
+
+
+def test_from_intervals_prices_each_interval_and_accumulates_per_hour():
+    t = 1_700_000_400 // 3600 * 3600
+    rows = [(t, 500.0, 0.0, 15), (t + 900, 0.0, 200.0, 15), (t + 3600, 1000.0, 0.0, 15)]
+    prices = lambda start: (0.10, 0.05) if start < t + 3600 else (0.20, 0.05)  # noqa: E731
+    s, hours, summary = st.from_intervals(rows, prices)
+    assert hours == [(t, 0.5, 0.2, 0.05, 0.01), (t + 3600, 1.5, 0.2, 0.25, 0.01)]
+    assert (summary["cost"], summary["compensation"]) == (0.25, 0.01)

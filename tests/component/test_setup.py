@@ -244,3 +244,32 @@ async def test_backfill_billing_writes_statistics_and_the_totals(hass):
     assert [s["sum"] for s in credited] == [0.2, 0.7]
     assert e.house.settlement.import_kwh == 0.5 and e.house.settlement.export_kwh == 0.7
     recorder.async_clear_statistics.assert_called_once()
+
+
+WEEK = {d: [{"from": "00:00:00", "to": "08:00:00"}, {"from": "22:00:00", "to": "24:00:00"}]
+        for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}
+
+
+async def test_backfill_billing_prices_the_history_when_the_off_peak_hours_are_given(hass):
+    from unittest.mock import MagicMock, patch
+
+    _, e, _ = await setup_house(hass, settings={"price_offpeak": 0.1, "price_peak": 0.2, "price_surplus": 0.05})
+    await hass.config.async_set_time_zone("UTC")
+    t = 1_765_353_600  # 2025-12-10 08:00:00 UTC, a Wednesday: peak
+    rows = [(t, 1000.0, 0.0, 15), (t + 900, 0.0, 400.0, 15), (t + 14 * 3600, 1000.0, 0.0, 15)]  # the last one at 22:00: off-peak
+    _with_meter(e, rows)
+    imported = []
+    recorder = MagicMock()
+    recorder.async_clear_statistics.side_effect = lambda ids, on_done=None: on_done()
+    with patch("homeassistant.components.recorder.get_instance", return_value=recorder), \
+            patch("homeassistant.components.recorder.statistics.async_import_statistics",
+                  side_effect=lambda hass_, meta, stats: imported.append((meta["statistic_id"], meta["unit_of_measurement"],
+                                                                          list(stats)))):
+        res = await hass.services.async_call(DOMAIN, "backfill_billing", {"dry_run": False, "offpeak_hours": WEEK},
+                                             blocking=True, return_response=True)
+    assert res["written"] is True and (res["cost"], res["compensation"]) == (0.3, 0.02)  # 1 x 0.2 + 1 x 0.1; 0.4 x 0.05
+    by_id = {i: (u, s) for i, u, s in imported}
+    assert len(by_id) == 4
+    cost_unit, cost = by_id["sensor.house_energy_grid_import_cost_15_min_net"]
+    assert cost_unit == hass.config.currency and [s["sum"] for s in cost] == [0.2, 0.3]
+    assert e.house.settlement.cost == 0.3 and e.house.settlement.compensation == 0.02

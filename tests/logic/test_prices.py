@@ -59,3 +59,15 @@ def test_next_interval_flip():
     assert pr.offpeak_next(now, False, None) is False
     assert pr.delivered_price(0.1, 0.81) == round(0.1 / 0.9, 4)
     assert pr.delivered_price(None, 0.9) is None
+
+
+def test_offpeak_at_follows_a_weekly_schedule_in_local_time():
+    day = [{"from": "00:00:00", "to": "08:00:00"}, {"from": "22:00:00", "to": "24:00:00"}]
+    week = {d: day for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}
+    week["sunday"] = [{"from": "00:00:00", "to": "24:00:00"}]  # all day off-peak
+    assert pr.offpeak_at(week, datetime(2026, 12, 9, 7, 59, 59)) is True  # a Wednesday
+    assert pr.offpeak_at(week, datetime(2026, 12, 9, 8, 0)) is False
+    assert pr.offpeak_at(week, datetime(2026, 12, 9, 21, 59)) is False
+    assert pr.offpeak_at(week, datetime(2026, 12, 9, 22, 0)) is True and pr.offpeak_at(week, datetime(2026, 12, 9, 23, 59)) is True
+    assert pr.offpeak_at(week, datetime(2026, 12, 13, 12, 0)) is True  # the Sunday
+    assert pr.offpeak_at({}, datetime(2026, 12, 9, 3, 0)) is False

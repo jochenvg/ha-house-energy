@@ -35,3 +35,5 @@ backfill_billing:
   fields:
     since: {selector: {datetime: {}}}
     dry_run: {default: true, selector: {boolean: {}}}
+    offpeak_hours: {selector: {object: {}}}
+    prices: {selector: {object: {}}}

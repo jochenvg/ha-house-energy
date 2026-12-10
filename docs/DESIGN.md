@@ -160,10 +160,19 @@ correction (a late meter record) replaces the interval's earlier contribution, w
 `total_increasing`. The totals are persisted in `house_energy.house`. Point the Energy dashboard's grid consumption and
 return-to-grid at them.
 
+Two more sensors carry the money: **Grid import cost (15-min net)** and **Grid export compensation (15-min net)**
+(`device_class: monetary`, the Home Assistant currency, `state_class: total`). Each quarter-hour is priced at the prices in
+force when it *began* (the grid price now and the export price, looked at once at the start of the interval), so a tariff
+change inside an hour is exact, unlike the dashboard's own hourly price lookup. Use them as the grid source's cost
+(`stat_cost`) and compensation (`stat_compensation`) in the Energy dashboard.
+
 `house_energy.backfill_billing` (with the meter ingest and the database) rebuilds the history from the database: the minute
 records are summed per quarter-hour in the database, netted, and written as hourly long-term statistics for the two sensors
 (complete hours only; the statistics of the sensors are cleared first) and as the sensors' running totals. `dry_run` (the
-default) only reports intervals, incomplete intervals, the period and the totals. Quarter-hours the integration missed while
+default) only reports intervals, incomplete intervals, the period and the totals. Given `offpeak_hours` (a weekly
+schedule in the shape of a Home Assistant schedule helper, local time) it also prices every interval (off-peak or peak by
+that schedule, the current price settings unless `prices` {offpeak, peak, surplus} is given) and writes the cost statistics:
+the recorder keeps the tariff schedule's own history only for a few days, and the past prices are assumed unchanged. Quarter-hours the integration missed while
 it was down are not counted live; run the backfill again to recount them.
 
 ## 4. Persistence
