@@ -256,7 +256,10 @@ class Engine:
             return None
 
     # ---- lifecycle
-    def _build_emdata(self) -> None:
+    def build_meter(self) -> None:
+        """Build the meter ingest (when configured). Before the platforms load, so that its sensors are created."""
+        if self.emdata is not None:
+            return
         p = self.p
         channels = parse_lines(p.emdata_channels)
         if not (p.emdata_enabled and p.emdata_host and p.emdata_device_id and channels):
@@ -273,7 +276,7 @@ class Engine:
 
     @callback
     def start(self, entry: ConfigEntry | None = None) -> None:
-        self._build_emdata()
+        self.build_meter()
         if self.emdata is not None and entry is not None:
             self.emdata.start(entry)
         self.house.start()
