@@ -230,6 +230,7 @@ async def test_backfill_billing_writes_statistics_and_the_totals(hass):
     recorder = MagicMock()
     recorder.async_clear_statistics.side_effect = lambda ids, on_done=None: on_done()
     with patch("homeassistant.components.recorder.get_instance", return_value=recorder), \
+            patch("custom_components.house_energy.backfill.async_call_later"), \
             patch("homeassistant.components.recorder.statistics.async_import_statistics",
                   side_effect=lambda hass_, meta, stats: imported.append((meta["statistic_id"], list(stats)))):
         res = await hass.services.async_call(DOMAIN, "backfill_billing", {"dry_run": False}, blocking=True,
@@ -262,6 +263,7 @@ async def test_backfill_billing_prices_the_history_when_the_off_peak_hours_are_g
     recorder = MagicMock()
     recorder.async_clear_statistics.side_effect = lambda ids, on_done=None: on_done()
     with patch("homeassistant.components.recorder.get_instance", return_value=recorder), \
+            patch("custom_components.house_energy.backfill.async_call_later"), \
             patch("homeassistant.components.recorder.statistics.async_import_statistics",
                   side_effect=lambda hass_, meta, stats: imported.append((meta["statistic_id"], meta["unit_of_measurement"],
                                                                           list(stats)))):
@@ -273,3 +275,26 @@ async def test_backfill_billing_prices_the_history_when_the_off_peak_hours_are_g
     cost_unit, cost = by_id["sensor.house_energy_grid_import_cost_15_min_net"]
     assert cost_unit == hass.config.currency and [s["sum"] for s in cost] == [0.2, 0.3]
     assert e.house.settlement.cost == 0.3 and e.house.settlement.compensation == 0.02
+
+
+async def test_the_backfill_realigns_a_sum_that_restarted_from_zero(hass):
+    from unittest.mock import MagicMock, patch
+
+    from custom_components.house_energy.backfill import async_realign
+
+    instance = MagicMock()
+
+    async def run(fn):
+        return fn()
+    instance.async_add_executor_job = run
+    rows = {"sensor.a": [{"state": 693.794, "sum": 0.0}], "sensor.b": [{"state": 81.64, "sum": 81.64}],
+            "sensor.c": []}
+    with patch("homeassistant.components.recorder.get_instance", return_value=instance), \
+            patch("homeassistant.components.recorder.statistics.get_last_short_term_statistics",
+                  side_effect=lambda hass_, n, sid, conv, types: {sid: rows[sid]}):
+        done = await async_realign(hass, {"sensor.a": "kWh", "sensor.b": "EUR", "sensor.c": "kWh"}, 1_796_936_000)
+    assert done == ["sensor.a"]
+    sid, start, missing, unit = instance.async_adjust_statistics.call_args.args
+    assert (sid, round(missing, 3), unit) == ("sensor.a", 693.794, "kWh")
+    assert start.minute == 0 and start.second == 0  # from the hour of the backfill
+    instance.async_adjust_statistics.assert_called_once()
