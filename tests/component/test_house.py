@@ -120,3 +120,34 @@ async def test_the_meter_channel_is_looked_up_by_its_configured_name(hass):
     e._annotate({"interval_start": attrs["interval_start"]})  # must not raise
     e._interval_closed()
     e.emdata = None  # the stand-in has no connection to close
+
+
+BILLED = "sensor.house_energy_grid_import_billed_15_min_net"
+CREDITED = "sensor.house_energy_grid_export_credited_15_min_net"
+
+
+async def test_the_billing_sensors_count_the_net_of_each_quarter_hour(hass):
+    _, e, _ = await setup_house(hass)
+    derived = [{"interval_start": "2026-12-10T10:00:00+00:00", "grid_net": 600.0, "partial": False},
+               {"interval_start": "2026-12-10T10:15:00+00:00", "grid_net": -1500.0, "partial": False}]
+    e.house.settle([], derived)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(BILLED).state) == 0.6 and float(hass.states.get(CREDITED).state) == 1.5
+    s = hass.states.get(BILLED)
+    assert s.attributes["state_class"] == "total" and s.attributes["unit_of_measurement"] == "kWh"
+    assert s.attributes["last_interval"] == "2026-12-10T10:15:00+00:00"
+    # the meter later reports the first quarter-hour completely: its figure replaces the derived one
+    e.house.settle([{"start": "2026-12-10T10:00:00+00:00", "net_wh": -200.0, "complete": True}], derived)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(BILLED).state) == 0.0 and float(hass.states.get(CREDITED).state) == 1.7
+
+
+async def test_the_billing_totals_survive_a_restart(hass):
+    _, e, _ = await setup_house(hass)
+    e.house.settle([{"start": "2026-12-10T10:00:00+00:00", "net_wh": 900.0, "complete": True}], [])
+    await e.house.async_flush()
+    from custom_components.house_energy.house import House
+
+    again = House(e)
+    await again.async_load()
+    assert again.settlement.import_kwh == 0.9 and again.settlement.last_start == "2026-12-10T10:00:00+00:00"

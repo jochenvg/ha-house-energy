@@ -31,3 +31,7 @@ export_config:
 import_config:
   fields:
     config: {required: true, selector: {object: {}}}
+backfill_billing:
+  fields:
+    since: {selector: {datetime: {}}}
+    dry_run: {default: true, selector: {boolean: {}}}

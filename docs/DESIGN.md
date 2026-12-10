@@ -149,13 +149,30 @@ parameters; solar-only loads are planned into the hours where the model gives th
 `act` (one switch): off = nothing is commanded, ever (overload protection is not affected: it is safety). Each
 controller also has an `enabled` switch (comfort, schedule, solar): off = it requests nothing and stops what it started.
 
+### Billing meters (the 15-minute net)
+
+Electricity is settled on the net energy of each quarter-hour (net > 0 is billed import, net < 0 is credited export). The
+Energy dashboard adds up raw import and export counters and so never nets inside an interval. Two sensors give it what is
+actually settled (`logic/settlement.py`): **Grid import, billed (15-min net)** and **Grid export, credited (15-min net)**,
+in kWh, `state_class: total`. Each finished quarter-hour counts once: the meter's net when its minute records are complete,
+else the net derived from the power sensors, else whatever there is, marked incomplete (`incomplete_intervals`); a later
+correction (a late meter record) replaces the interval's earlier contribution, which is why the class is `total`, not
+`total_increasing`. The totals are persisted in `house_energy.house`. Point the Energy dashboard's grid consumption and
+return-to-grid at them.
+
+`house_energy.backfill_billing` (with the meter ingest and the database) rebuilds the history from the database: the minute
+records are summed per quarter-hour in the database, netted, and written as hourly long-term statistics for the two sensors
+(complete hours only; the statistics of the sensors are cleared first) and as the sensors' running totals. `dry_run` (the
+default) only reports intervals, incomplete intervals, the period and the totals. Quarter-hours the integration missed while
+it was down are not counted live; run the backfill again to recount them.
+
 ## 4. Persistence
 
 | Store | Content |
 |---|---|
 | `house_energy.settings` | setting values (`<key>` global, `<device>.<key>` per device) |
 | `house_energy.loads` | load states per device key |
-| `house_energy.house` | battery cost model, last activity |
+| `house_energy.house` | battery cost model, last activity, billing totals |
 
 The database DSN (optional EMData logging) is in the entry **data**, never in options, never in the repository.
 
@@ -180,6 +197,7 @@ configuration (`house_energy.import_config`, roles + parameters + devices), then
 | `clear_bar` | remove a bar from a load |
 | `house_seed` | set the battery cost model and the last activity explicitly |
 | `export_config`, `import_config` | the whole configuration (roles, parameters, devices) as JSON |
+| `backfill_billing` | rebuild the billing sensors' history from the meter minute records in the database (`dry_run` first) |
 
 ## 8. Testing
 

@@ -180,3 +180,67 @@ async def test_the_running_power_is_a_parameter(hass):
     assert not e.is_on(e.devices["pump"])
     set_states(hass, {"sensor.t_pump_power": "250"})
     assert e.is_on(e.devices["pump"])
+
+
+class _FakeDb:
+    def __init__(self, rows):
+        self.rows, self.args = rows, None
+
+    async def interval_sums(self, device, component, since, until):
+        self.args = (device, component, since, until)
+        return self.rows
+
+
+def _with_meter(e, rows):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    e.emdata = SimpleNamespace(db=_FakeDb(rows), device_id="shelly1", accounting=SimpleNamespace(channels={"em1data:0": "grid"}),
+                               async_close=AsyncMock(), stop=lambda: None)
+    return e.emdata.db
+
+
+async def test_backfill_billing_reports_a_dry_run_and_changes_nothing(hass):
+    _, e, _ = await setup_house(hass)
+    t = 1_700_000_400 // 3600 * 3600
+    db = _with_meter(e, [(t, 500.0, 0.0, 15), (t + 900, 0.0, 200.0, 15), (t + 1800, 300.0, 100.0, 14)])
+    res = await hass.services.async_call(DOMAIN, "backfill_billing", {}, blocking=True, return_response=True)
+    assert res["dry_run"] is True and res["written"] is False and res["intervals"] == 3 and res["incomplete_intervals"] == 1
+    assert (res["billed_import_kwh"], res["credited_export_kwh"]) == (0.7, 0.2) and res["channel"] == "em1data:0"
+    assert db.args[:2] == ("shelly1", "em1data:0") and e.house.settlement.import_kwh == 0.0
+
+
+async def test_backfill_billing_needs_the_database(hass):
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    _, e, _ = await setup_house(hass)
+    e.emdata = None
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "backfill_billing", {}, blocking=True, return_response=True)
+
+
+async def test_backfill_billing_writes_statistics_and_the_totals(hass):
+    from unittest.mock import MagicMock, patch
+
+    _, e, _ = await setup_house(hass)
+    t = 1_700_000_400 // 3600 * 3600
+    _with_meter(e, [(t, 500.0, 0.0, 15), (t + 900, 0.0, 200.0, 15), (t + 3600, 100.0, 600.0, 15)])
+    imported = []
+    recorder = MagicMock()
+    recorder.async_clear_statistics.side_effect = lambda ids, on_done=None: on_done()
+    with patch("homeassistant.components.recorder.get_instance", return_value=recorder), \
+            patch("homeassistant.components.recorder.statistics.async_import_statistics",
+                  side_effect=lambda hass_, meta, stats: imported.append((meta["statistic_id"], list(stats)))):
+        res = await hass.services.async_call(DOMAIN, "backfill_billing", {"dry_run": False}, blocking=True,
+                                             return_response=True)
+    assert res["written"] is True and res["hours"] == 2
+    by_id = dict(imported)
+    assert set(by_id) == {"sensor.house_energy_grid_import_billed_15_min_net",
+                          "sensor.house_energy_grid_export_credited_15_min_net"}
+    billed = by_id["sensor.house_energy_grid_import_billed_15_min_net"]
+    assert [(s["sum"], s["state"]) for s in billed] == [(0.5, 0.5), (0.5, 0.5)]
+    credited = by_id["sensor.house_energy_grid_export_credited_15_min_net"]
+    assert [s["sum"] for s in credited] == [0.2, 0.7]
+    assert e.house.settlement.import_kwh == 0.5 and e.house.settlement.export_kwh == 0.7
+    recorder.async_clear_statistics.assert_called_once()
