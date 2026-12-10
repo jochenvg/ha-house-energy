@@ -173,3 +173,21 @@ async def test_prices_carry_the_installations_currency_per_kwh(hass):
     assert hass.states.get("sensor.house_energy_price_grid_now").attributes["unit_of_measurement"] == f"{cur}/kWh"
     assert hass.states.get("sensor.house_energy_price_grid_next_interval").attributes["unit_of_measurement"] == f"{cur}/kWh"
     assert hass.states.get("number.house_energy_price_surplus_solar_sold").attributes["unit_of_measurement"] == f"{cur}/kWh"
+
+
+COST = "sensor.house_energy_grid_import_cost_15_min_net"
+COMPENSATION = "sensor.house_energy_grid_export_compensation_15_min_net"
+
+
+async def test_the_cost_sensors_price_each_quarter_hour_at_the_prices_it_began_with(hass):
+    _, e, _ = await setup_house(hass, settings={"price_peak": 0.2, "price_surplus": 0.05})
+    e.house.price_log["2026-12-10T10:00:00+00:00"] = (0.2, 0.05)
+    e.house.price_log["2026-12-10T10:15:00+00:00"] = (0.1, 0.05)
+    derived = [{"interval_start": "2026-12-10T10:00:00+00:00", "grid_net": 1000.0, "partial": False},
+               {"interval_start": "2026-12-10T10:15:00+00:00", "grid_net": -2000.0, "partial": False}]
+    e.house.settle([], derived)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(COST).state) == 0.2 and float(hass.states.get(COMPENSATION).state) == 0.1
+    s = hass.states.get(COST)
+    assert s.attributes["unit_of_measurement"] == hass.config.currency and s.attributes["device_class"] == "monetary"
+    assert s.attributes["state_class"] == "total"

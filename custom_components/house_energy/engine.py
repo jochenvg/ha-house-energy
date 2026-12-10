@@ -387,6 +387,8 @@ class Engine:
             if self.emdata is not None:
                 self.emdata.tick(self.now())
             self.balance.advance(self.now(), self._annotate)
+            if self.balance.istart is not None:
+                self.house.record_price(iso(self.balance.istart))
             self.house.settle(self.meter_history("grid"), self.balance.history)
             self.stack = self.build_stack(self.now())
             self._interval_closed()
