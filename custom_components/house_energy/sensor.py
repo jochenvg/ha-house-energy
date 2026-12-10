@@ -73,6 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     e = entry.runtime_data
     eid, dev = entry.entry_id, main_device(entry.entry_id)
+    price_unit = f"{hass.config.currency}/kWh"  # the Energy dashboard needs a currency per energy unit
     W = UnitOfEnergy.WATT_HOUR  # noqa: N806
     S = EngineSensor  # noqa: N806
     ents: list[SensorEntity] = []
@@ -106,13 +107,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
     if e.house.has_prices:
         ents += [
             S(e, eid, "price_grid_now", "Price: grid now", dev, lambda e: e.house.grid_now()[0],
-              lambda e: {"period": e.house.grid_now()[1]}),
+              lambda e: {"period": e.house.grid_now()[1]}, unit=price_unit),
             S(e, eid, "price_grid_next", "Price: grid next interval", dev, lambda e: e.house.grid_next()[0],
-              lambda e: dict(zip(("period", "interval_start"), e.house.grid_next()[1:], strict=True))),
+              lambda e: dict(zip(("period", "interval_start"), e.house.grid_next()[1:], strict=True)), unit=price_unit),
         ]
     if e.house.has_cost_model:
         ents += [
-            S(e, eid, "price_battery_delivered", "Price: battery delivered", dev, lambda e: e.house.delivered()),
+            S(e, eid, "price_battery_delivered", "Price: battery delivered", dev, lambda e: e.house.delivered(),
+              unit=price_unit),
             S(e, eid, "battery_stored_energy_cost", "Battery: stored energy cost", dev,
               lambda e: e.house.cost.get("avg_cost"), lambda e: dict(e.house.cost)),
         ]
