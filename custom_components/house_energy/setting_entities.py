@@ -13,7 +13,7 @@ from homeassistant.helpers.entity import Entity
 
 from .const import SIGNAL_SETTINGS
 from .entities import load_device, main_device
-from .settings import Setting, SettingsStore
+from .settings import PRICE, Setting, SettingsStore
 
 
 class _SettingEntity(Entity):
@@ -60,7 +60,12 @@ class SettingNumber(_SettingEntity, NumberEntity):
         super().__init__(*a)
         s = self.setting
         self._attr_native_min_value, self._attr_native_max_value, self._attr_native_step = s.lo, s.hi, s.step
-        self._attr_native_unit_of_measurement = s.unit
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self.setting.unit == PRICE:  # a price: the currency of the installation per kWh
+            return f"{self.hass.config.currency}/kWh"
+        return self.setting.unit
 
     @property
     def native_value(self) -> float:

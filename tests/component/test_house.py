@@ -164,3 +164,12 @@ async def test_the_meter_ingest_sensors_exist_when_the_meter_is_configured(hass)
     for eid in ("sensor.house_energy_meter_ingest", "sensor.house_energy_meter_grid_net_energy_this_interval",
                 "sensor.house_energy_meter_grid_net_energy_last_interval"):
         assert hass.states.get(eid) is not None, eid
+
+
+async def test_prices_carry_the_installations_currency_per_kwh(hass):
+    _, e, _ = await setup_house(hass, roles=PRICE_ROLES, states=price_states())
+    await hass.async_block_till_done()
+    cur = hass.config.currency
+    assert hass.states.get("sensor.house_energy_price_grid_now").attributes["unit_of_measurement"] == f"{cur}/kWh"
+    assert hass.states.get("sensor.house_energy_price_grid_next_interval").attributes["unit_of_measurement"] == f"{cur}/kWh"
+    assert hass.states.get("number.house_energy_price_surplus_solar_sold").attributes["unit_of_measurement"] == f"{cur}/kWh"
