@@ -26,3 +26,12 @@ def test_cumulate_turns_hourly_mean_power_into_energy_and_counts_the_gaps():
     total, cum, summary = pr.cumulate(rows, until=t + 5 * 3600)  # the last hour is not complete
     assert total == 4.0 and cum == [(t, 1.0), (t + 3600, 3.5), (t + 3 * 3600, 4.0)]
     assert summary["hours"] == 3 and summary["missing_hours"] == 1 and summary["kwh"] == 4.0
+
+
+def test_a_stuck_reading_is_left_out_but_a_constant_zero_is_production_free_night():
+    t = 1_700_000_400 // 3600 * 3600
+    rows = [{"start": t, "mean": 3740.0, "min": 3740.0, "max": 3740.0},  # the sensor held its last value
+            {"start": t + 3600, "mean": 3000.0, "min": 2500.0, "max": 3400.0},
+            {"start": t + 7200, "mean": 0.0, "min": 0.0, "max": 0.0}]  # night
+    total, cum, summary = pr.cumulate(rows, until=t + 3 * 3600)
+    assert total == 3.0 and summary["stale_hours"] == 1 and summary["hours"] == 2

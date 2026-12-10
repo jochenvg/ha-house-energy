@@ -56,21 +56,32 @@ class Production:
                    {k: float(v) for k, v in (data.get("contrib") or {}).items()})
 
 
+STALE_W = 50.0  # a reading above this that never moved during a whole hour is a stuck sensor, not production
+
+
 def cumulate(rows: Sequence[Mapping], until: int) -> tuple[float, list[tuple[int, float]], dict]:
-    """The energy of hourly statistics rows of the PV power (`start` epoch, `mean` W): each row is the mean over its hour,
-    so mean W x 1 h = Wh. Only complete hours (start + 1 h <= until). Returns the total kWh, the cumulative kWh at the end
-    of each hour [(hour start epoch, kWh)] and a summary (hours, missing hours between the first and the last)."""
+    """The energy of hourly statistics rows of the PV power (`start` epoch, `mean` W, and `min` / `max` when given): each row
+    is the mean over its hour, so mean W x 1 h = Wh. Only complete hours (start + 1 h <= until). An hour whose minimum and
+    maximum are equal and above STALE_W is a stuck reading (the sensor kept its last value while it was not updating) and is
+    left out. Returns the total kWh, the cumulative kWh at the end of each hour [(hour start epoch, kWh)] and a summary
+    (hours, missing hours between the first and the last, stale hours left out)."""
     hours: dict[int, float] = {}
+    stale = 0
     for r in rows:
         st = r.get("start")
         st = int(st if isinstance(st, (int, float)) else st.timestamp())
-        if r.get("mean") is not None and st + 3600 <= until:
-            hours[st // 3600 * 3600] = max(float(r["mean"]), 0.0)
+        if r.get("mean") is None or st + 3600 > until:
+            continue
+        mean = float(r["mean"])
+        if r.get("min") is not None and r.get("max") is not None and r["min"] == r["max"] and mean > STALE_W:
+            stale += 1
+            continue
+        hours[st // 3600 * 3600] = max(mean, 0.0)
     total, out = 0.0, []
     for h in sorted(hours):
         total += hours[h] / 1000
         out.append((h, round(total, 6)))
     first, last = (min(hours), max(hours)) if hours else (None, None)
     missing = 0 if first is None else (last - first) // 3600 + 1 - len(hours)
-    return round(total, 6), out, {"hours": len(hours), "missing_hours": missing, "first": first, "last": last,
-                                  "kwh": round(total, 3)}
+    return round(total, 6), out, {"hours": len(hours), "missing_hours": missing, "stale_hours": stale, "first": first,
+                                  "last": last, "kwh": round(total, 3)}

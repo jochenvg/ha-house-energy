@@ -305,10 +305,12 @@ async def test_backfill_production_reports_a_dry_run_and_writes_hourly_statistic
 
     _, e, _ = await setup_house(hass)
     t = 1_700_000_400 // 3600 * 3600
-    e.statistics = AsyncMock(return_value={"sensor.t_pv_power": [{"start": t, "mean": 1000.0}, {"start": t + 3600, "mean": 2500.0},
-                                                                  {"start": t + 3 * 3600, "mean": 500.0}]})
+    rows = [{"start": t, "mean": 1000.0}, {"start": t + 3600, "mean": 2500.0}, {"start": t + 3 * 3600, "mean": 500.0},
+            {"start": t + 4 * 3600, "mean": 3740.0, "min": 3740.0, "max": 3740.0}]  # the last one: a stuck reading
+    e.statistics = AsyncMock(return_value={"sensor.t_pv_power": rows})
     res = await hass.services.async_call(DOMAIN, "backfill_production", {}, blocking=True, return_response=True)
     assert res["dry_run"] is True and res["written"] is False and res["hours"] == 3 and res["missing_hours"] == 1
+    assert res["stale_hours_left_out"] == 1
     assert res["production_kwh"] == 4.0 and res["source"] == "sensor.t_pv_power" and e.house.production.total_kwh == 0.0
     imported = []
     recorder = MagicMock()

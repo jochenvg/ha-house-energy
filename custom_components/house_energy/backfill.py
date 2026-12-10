@@ -164,12 +164,13 @@ async def async_backfill_production(hass: HomeAssistant, engine: Engine, since: 
         raise ServiceValidationError("The PV production needs the role pv_power (the PV input power of the inverters).")
     until = int(dt_util.utcnow().timestamp() // 3600 * 3600)  # complete hours only
     start = since or datetime(2000, 1, 1, tzinfo=UTC)
-    stats = await engine.statistics(start, datetime.fromtimestamp(until, tz=UTC), [pv])
+    stats = await engine.statistics(start, datetime.fromtimestamp(until, tz=UTC), [pv], {"mean", "min", "max"})
     if stats is None:
         raise ServiceValidationError("The recorder is not available.")
     total, cumulative, summary = prod.cumulate(stats.get(pv) or [], until)
     iso = lambda t: None if t is None else datetime.fromtimestamp(t, tz=UTC).isoformat()  # noqa: E731
     result = {"dry_run": dry_run, "source": pv, "hours": summary["hours"], "missing_hours": summary["missing_hours"],
+              "stale_hours_left_out": summary["stale_hours"],
               "first_hour": iso(summary["first"]), "last_hour": iso(summary["last"]), "production_kwh": summary["kwh"],
               "written": False}
     if dry_run or not cumulative:

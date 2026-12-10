@@ -228,14 +228,15 @@ class Engine:
         return out
 
     # ---- recorder helpers
-    async def statistics(self, start: datetime, end: datetime, ids: list[str]) -> dict | None:
-        """Recorder hourly means {statistic_id: rows}; None when the recorder is not available."""
+    async def statistics(self, start: datetime, end: datetime, ids: list[str],
+                         types: set[str] | None = None) -> dict | None:
+        """Recorder hourly statistics {statistic_id: rows} (means by default); None when the recorder is not available."""
         try:
             from homeassistant.components.recorder import get_instance  # noqa: PLC0415
             from homeassistant.components.recorder.statistics import statistics_during_period  # noqa: PLC0415
 
             return await get_instance(self.hass).async_add_executor_job(
-                statistics_during_period, self.hass, start, end, set(ids), "hour", None, {"mean"})
+                statistics_during_period, self.hass, start, end, set(ids), "hour", None, types or {"mean"})
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Statistics unavailable: %s %s", type(err).__name__, err)
             return None
