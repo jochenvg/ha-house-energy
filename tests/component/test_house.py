@@ -151,3 +151,16 @@ async def test_the_billing_totals_survive_a_restart(hass):
     again = House(e)
     await again.async_load()
     assert again.settlement.import_kwh == 0.9 and again.settlement.last_start == "2026-12-10T10:00:00+00:00"
+
+
+async def test_the_meter_ingest_sensors_exist_when_the_meter_is_configured(hass):
+    from unittest.mock import patch
+
+    params = {"emdata_enabled": True, "emdata_host": "10.0.0.9", "emdata_device_id": "shelly1",
+              "emdata_channels": "em1data:0=grid"}
+    with patch("custom_components.house_energy.emdata.EmDataIngest.start"):
+        _, e, _ = await setup_house(hass, params=params)
+    assert e.emdata is not None
+    for eid in ("sensor.house_energy_meter_ingest", "sensor.house_energy_meter_grid_net_energy_this_interval",
+                "sensor.house_energy_meter_grid_net_energy_last_interval"):
+        assert hass.states.get(eid) is not None, eid

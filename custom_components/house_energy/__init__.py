@@ -45,6 +45,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry) 
     await engine.settings.async_load()
     await engine.loads.async_load(list(engine.devices))
     await engine.house.async_load()
+    engine.build_meter()  # before the platforms: the meter's sensors exist only when it does
     entry.runtime_data = engine
     link_devices(hass, entry)
     async_setup_services(hass)
