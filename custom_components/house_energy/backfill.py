@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -29,6 +30,8 @@ _LOGGER = logging.getLogger(__name__)
 SENSORS = {"billed_import": 1, "credited_export": 2}
 COST_SENSORS = {"billed_import_cost": 3, "credited_export_compensation": 4}
 SAFETY_LAG = 120  # seconds: the newest interval needs its last records
+REALIGN_DELAY = 420  # seconds: after the next 5-minute statistics run has built the first rows
+REALIGN_TOLERANCE = 0.005
 
 
 def _metadata(statistic_id: str, unit: str = "kWh") -> dict[str, Any]:
@@ -61,6 +64,31 @@ def _price_of(hass: HomeAssistant, engine: Engine, offpeak_hours: dict, prices: 
         off = offpeak_at(offpeak_hours, datetime.fromtimestamp(start, tz=tz))
         return float(p["offpeak"] if off else p["peak"]), float(p["surplus"])
     return price_of, p
+
+
+async def async_realign(hass: HomeAssistant, units: dict[str, str], since: float) -> list[str]:
+    """The statistics of a sensor that counts from zero have a sum equal to its state. After the statistics were cleared,
+    Home Assistant starts the sum of the new rows from zero (the first state is its baseline): adjust the sums from the hour
+    of the backfill by what is missing. Returns the statistic ids adjusted."""
+    from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+    from homeassistant.components.recorder.statistics import get_last_short_term_statistics  # noqa: PLC0415
+
+    instance = get_instance(hass)
+    start = datetime.fromtimestamp(since // 3600 * 3600, tz=UTC)
+    adjusted = []
+    for statistic_id, unit in units.items():
+        rows = await instance.async_add_executor_job(
+            lambda sid=statistic_id: get_last_short_term_statistics(hass, 1, sid, False, {"state", "sum"}))
+        row = next(iter(rows.get(statistic_id) or []), None)
+        if row is None or row.get("state") is None or row.get("sum") is None:
+            continue
+        missing = float(row["state"]) - float(row["sum"])
+        if abs(missing) > REALIGN_TOLERANCE:
+            instance.async_adjust_statistics(statistic_id, start, missing, unit)
+            adjusted.append(statistic_id)
+            _LOGGER.warning("Billing backfill: the sum of %s was short by %s %s: adjusted from %s", statistic_id,
+                            round(missing, 3), unit, start.isoformat())
+    return adjusted
 
 
 async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | None, dry_run: bool,
@@ -113,6 +141,15 @@ async def async_backfill(hass: HomeAssistant, engine: Engine, since: datetime | 
                  for h in hours]
         async_import_statistics(hass, _metadata(ids[key], "kWh" if key in SENSORS else hass.config.currency), stats)
     engine.house.set_settlement(settlement)
+    units = {ids[key]: "kWh" if key in SENSORS else hass.config.currency for key in sensors}
+    t0 = dt_util.utcnow().timestamp()
+
+    async def realign(_now: Any) -> None:
+        try:
+            await async_realign(hass, units, t0)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Billing backfill: aligning the sums failed")
+    async_call_later(hass, REALIGN_DELAY, realign)
     result["written"] = True
     _LOGGER.warning("Billing backfill: %s intervals, %s hours; billed %s kWh, credited %s kWh", result["intervals"],
                     result["hours"], result["billed_import_kwh"], result["credited_export_kwh"])

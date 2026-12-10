@@ -168,7 +168,9 @@ change inside an hour is exact, unlike the dashboard's own hourly price lookup. 
 
 `house_energy.backfill_billing` (with the meter ingest and the database) rebuilds the history from the database: the minute
 records are summed per quarter-hour in the database, netted, and written as hourly long-term statistics for the two sensors
-(complete hours only; the statistics of the sensors are cleared first) and as the sensors' running totals. `dry_run` (the
+(complete hours only; the statistics of the sensors are cleared first) and as the sensors' running totals. Clearing makes
+Home Assistant start the sum of the next rows from zero while the sensor's state is the cumulative total, so a few minutes
+after the write the sums are compared with the states and adjusted (`recorder` adjust of the sums) where they are short. `dry_run` (the
 default) only reports intervals, incomplete intervals, the period and the totals. Given `offpeak_hours` (a weekly
 schedule in the shape of a Home Assistant schedule helper, local time) it also prices every interval (off-peak or peak by
 that schedule, the current price settings unless `prices` {offpeak, peak, surplus} is given) and writes the cost statistics:
