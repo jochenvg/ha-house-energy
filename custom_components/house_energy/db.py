@@ -10,6 +10,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from .logic import INTERVAL
 from .logic.emdata import EMDATA_KEYS, PERIOD, edge_gaps
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,23 @@ class Database:
                 _LOGGER.error("Insert into %s failed on attempt %s: %s", table, attempt, e)
                 await self.reset()
         raise RuntimeError(f"Insert into {table} failed after retry")
+
+    async def interval_sums(self, device: str, component: str, since: int | None, until: int) -> list[tuple[int, float, float, int]]:
+        """(interval start epoch, imported Wh, returned Wh, minutes stored) per quarter-hour of a channel's minute records,
+        for the minutes in [since, until). Done in the database: a year is about 35 000 rows."""
+        type_ = component.split(":")[0]
+        if type_ != "em1data":
+            raise ValueError(f"only em1data channels hold the per-minute import and return energy, not {type_}")
+        pool = await self._get_pool()
+        rows = await pool.fetch(f"""
+            SELECT (floor(EXTRACT(EPOCH FROM ts) / {INTERVAL}) * {INTERVAL})::bigint AS q,
+                   sum(total_act_energy) AS act, sum(total_act_ret_energy) AS ret, count(*) AS n
+            FROM recorder_{type_}
+            WHERE shelly = $1 AND key = $2 AND ts < $3 AND ts >= $4
+            GROUP BY q ORDER BY q
+        """, device, component, datetime.fromtimestamp(until, tz=UTC),
+            datetime.fromtimestamp(since or 0, tz=UTC))
+        return [(int(r["q"]), float(r["act"] or 0.0), float(r["ret"] or 0.0), int(r["n"])) for r in rows]
 
     async def ensure_missing_table(self) -> None:
         pool = await self._get_pool()

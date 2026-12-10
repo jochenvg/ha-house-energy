@@ -24,6 +24,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, NOT_AVAILABLE
 from .logic import prices as pr
+from .logic import settlement as stl
 
 if TYPE_CHECKING:
     from .engine import Engine
@@ -38,6 +39,7 @@ class House:
         self.hass = engine.hass
         self.cost: dict = {}  # the battery cost model's state
         self.activity: dict = {}  # {"last_activity": iso, "last_activity_entity": eid}
+        self.settlement = stl.Settlement()  # what the grid bills: the net of each quarter-hour
         self.sources: list[str] = []
         self._store: Store = Store(self.hass, 1, f"{DOMAIN}.house")
         self._unsub: list[Callable[[], None]] = []
@@ -49,9 +51,10 @@ class House:
         stored = await self._store.async_load() or {}
         self.cost = dict(stored.get("cost") or {})
         self.activity = dict(stored.get("activity") or {})
+        self.settlement = stl.Settlement.from_dict(stored.get("settlement"))
 
     def _payload(self) -> dict:
-        return {"cost": self.cost, "activity": self.activity}
+        return {"cost": self.cost, "activity": self.activity, "settlement": self.settlement.to_dict()}
 
     def _save(self) -> None:
         self._store.async_delay_save(self._payload, 10)
@@ -125,6 +128,18 @@ class House:
             self.activity = {"last_activity": str(activity["last_activity"]),
                              "last_activity_entity": str(activity.get("last_activity_entity") or "")}
             _LOGGER.warning("Occupancy: last activity seeded (%s)", self.activity["last_activity"])
+        self._save()
+        self._changed()
+
+    # ---- billing: the net of each quarter-hour
+    def settle(self, meter: list[dict], derived: list[dict]) -> None:
+        """Count the finished quarter-hours (the meter's when complete, else derived from the power sensors)."""
+        if self.settlement.apply_all(stl.choose(meter, derived)):
+            self._save()
+            self._changed()
+
+    def set_settlement(self, settlement: stl.Settlement) -> None:
+        self.settlement = settlement
         self._save()
         self._changed()
 

@@ -32,6 +32,12 @@ class EngineSensor(EngineEntity, SensorEntity):
         return self._value(self.engine)
 
 
+def _settlement_attrs(e: Engine) -> dict:
+    s = e.house.settlement
+    return {"last_interval": s.last_start, "last_source": s.last_source, "incomplete_intervals": s.incomplete,
+            "settled": "net of each 15-minute interval"}
+
+
 def _alloc_attrs(e: Engine) -> dict | None:
     a = e.allocation
     if a is None:
@@ -80,6 +86,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HouseEnergyConfigEntry,
             S(e, eid, "supply_stack", "Supply stack: first price", dev, lambda e: e.stack[0], lambda e: e.stack[1]),
             S(e, eid, "allocator", "Allocator: granted loads", dev,
               lambda e: None if e.allocation is None else e.allocation["granted"], _alloc_attrs),
+            S(e, eid, "billed_import", "Grid import, billed (15-min net)", dev, lambda e: round(e.house.settlement.import_kwh, 3),
+              _settlement_attrs, unit=UnitOfEnergy.KILO_WATT_HOUR, device_class=SensorDeviceClass.ENERGY,
+              state_class=SensorStateClass.TOTAL),
+            S(e, eid, "credited_export", "Grid export, credited (15-min net)", dev,
+              lambda e: round(e.house.settlement.export_kwh, 3), _settlement_attrs, unit=UnitOfEnergy.KILO_WATT_HOUR,
+              device_class=SensorDeviceClass.ENERGY, state_class=SensorStateClass.TOTAL),
             S(e, eid, "pv_nowcast", "PV nowcast: next interval", dev, lambda e: e.nowcast.state,
               lambda e: e.nowcast.attributes, unit=W, device_class=SensorDeviceClass.ENERGY),
         ]

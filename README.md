@@ -51,7 +51,14 @@ commanded (overload protection excepted: it is safety).
 ## Services
 
 `start_load`, `stop_load` (through the safety gate, for your own automations), `clear_bar`, `house_seed`, `export_config`,
-`import_config`.
+`import_config`, `backfill_billing`.
+
+## Energy dashboard: what you are billed
+
+Portugal settles on the net energy of each 15-minute interval. The two sensors **Grid import, billed (15-min net)** and
+**Grid export, credited (15-min net)** add that up (kWh): use them as the grid consumption and the return to grid in the
+Energy dashboard. With the Shelly meter ingest and database logging, `house_energy.backfill_billing` fills their history from
+the stored minute records (run it with `dry_run: true` first and compare the totals with a bill).
 
 ## Develop
 

@@ -365,6 +365,14 @@ class Engine:
         comp = next((k for k, n in acc.channels.items() if n == channel), None)
         return None if comp is None else acc.last(comp)
 
+    def meter_history(self, channel: str) -> list[dict]:
+        """The meter channel's finished quarter-hours (newest last), or [] without meter ingest."""
+        if self.emdata is None:
+            return []
+        acc = self.emdata.accounting
+        comp = next((k for k, n in acc.channels.items() if n == channel), None)
+        return [] if comp is None else list(acc.history[comp])
+
     def _annotate(self, entry: dict) -> None:
         last = self.meter_last("grid")
         if last is not None and last[1]["interval_start"] == entry["interval_start"]:
@@ -376,6 +384,7 @@ class Engine:
             if self.emdata is not None:
                 self.emdata.tick(self.now())
             self.balance.advance(self.now(), self._annotate)
+            self.house.settle(self.meter_history("grid"), self.balance.history)
             self.stack = self.build_stack(self.now())
             self._interval_closed()
         except Exception:
