@@ -61,7 +61,9 @@ Energy dashboard. With the Shelly meter ingest and database logging, `house_ener
 the stored minute records (run it with `dry_run: true` first and compare the totals with a bill). With the
 **Grid import cost** and **Grid export compensation** sensors the dashboard shows what each quarter-hour cost or paid
 (use them as the grid source's cost and compensation); `backfill_billing` can price the history too when given the
-`offpeak_hours` of your tariff (a weekly schedule, as a schedule helper stores it).
+`offpeak_hours` of your tariff (a weekly schedule, as a schedule helper stores it). If you keep the utility's own
+quarter-hourly readings in the database (a table with the end of each interval and the net kW), `reference: true` makes the
+backfill bill on those where they exist and use the meter for the rest.
 
 **PV production (DC, before the battery)** is the solar source to use in the Energy dashboard on a system with a battery
 (the inverters' AC output also carries the battery's discharge). `house_energy.backfill_production` rebuilds its history from

@@ -7,6 +7,7 @@ device confirmed it does not have, so the gap fill does not ask for them again.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -71,6 +72,27 @@ class Database:
         """, device, component, datetime.fromtimestamp(until, tz=UTC),
             datetime.fromtimestamp(since or 0, tz=UTC))
         return [(int(r["q"]), float(r["act"] or 0.0), float(r["ret"] or 0.0), int(r["n"])) for r in rows]
+
+    async def interval_reference(self, table: str, time_column: str, import_column: str, export_column: str, *,
+                                 factor: float, time_is_end: bool, since: int | None, until: int,
+                                 ) -> list[tuple[int, float, float]]:
+        """The utility's own readings: (interval start epoch, import kWh, export kWh) of the rows of a table for the
+        quarter-hours starting in [since, until). Rows with an empty value are left out. `factor` turns the stored unit
+        into kWh per interval (0.25 for kW); the names are checked, they are put into the query."""
+        names = [table, time_column, import_column, export_column]
+        if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n) for n in names):
+            raise ValueError("table and column names may only hold letters, digits and underscores")
+        shift = INTERVAL if time_is_end else 0
+        pool = await self._get_pool()
+        rows = await pool.fetch(f"""
+            SELECT (floor(EXTRACT(EPOCH FROM "{time_column}") / {INTERVAL}) * {INTERVAL})::bigint - {shift} AS q,
+                   "{import_column}" AS imp, "{export_column}" AS exp
+            FROM "{table}"
+            WHERE "{time_column}" >= $1 AND "{time_column}" < $2
+              AND "{import_column}" IS NOT NULL AND "{export_column}" IS NOT NULL
+            ORDER BY 1
+        """, datetime.fromtimestamp((since or 0) + shift, tz=UTC), datetime.fromtimestamp(until + shift, tz=UTC))
+        return [(int(r["q"]), float(r["imp"]) * factor, float(r["exp"]) * factor) for r in rows]
 
     async def ensure_missing_table(self) -> None:
         pool = await self._get_pool()
