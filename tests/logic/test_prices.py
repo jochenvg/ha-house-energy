@@ -71,3 +71,27 @@ def test_offpeak_at_follows_a_weekly_schedule_in_local_time():
     assert pr.offpeak_at(week, datetime(2026, 12, 9, 22, 0)) is True and pr.offpeak_at(week, datetime(2026, 12, 9, 23, 59)) is True
     assert pr.offpeak_at(week, datetime(2026, 12, 13, 12, 0)) is True  # the Sunday
     assert pr.offpeak_at({}, datetime(2026, 12, 9, 3, 0)) is False
+
+
+VAZIO = [{"from": "00:00:00", "to": "08:00:00"}, {"from": "22:00:00", "to": "23:59:59.999999"}]  # schedule.get_schedule's shape
+WEEK = {d: VAZIO for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}
+
+
+def test_a_block_ending_where_the_next_begins_does_not_change_the_tariff():
+    """22:00-24:00 then 00:00-08:00: at 23:50 the schedule's next_event is 00:00 (the end of the first block) but the state
+    stays on. Flipping on the event priced 00:00 as peak every night."""
+    now = datetime(2026, 12, 16, 23, 50)  # a Wednesday
+    midnight = datetime(2026, 12, 17, 0, 0)
+    assert pr.offpeak_next(now, True, midnight) is False  # the event alone cannot tell: the old, wrong answer
+    assert pr.offpeak_next(now, True, midnight, WEEK) is True
+    assert pr.offpeak_next(datetime(2026, 12, 16, 23, 40), True, midnight, WEEK) is True  # the interval to 23:45 and on
+    assert pr.offpeak_next(datetime(2026, 12, 16, 7, 50), True, datetime(2026, 12, 16, 8, 0), WEEK) is False  # real change
+    assert pr.offpeak_next(datetime(2026, 12, 16, 21, 50), False, datetime(2026, 12, 16, 22, 0), WEEK) is True
+    assert pr.offpeak_next(datetime(2026, 12, 16, 12, 0), False, datetime(2026, 12, 16, 22, 0), WEEK) is False
+
+
+def test_the_end_of_day_may_be_written_as_24_00_or_23_59_59_999999():
+    for end in ("24:00:00", "23:59:59.999999"):
+        week = {"wednesday": [{"from": "22:00:00", "to": end}]}
+        assert pr.offpeak_at(week, datetime(2026, 12, 16, 23, 59, 59)) is True
+        assert pr.offpeak_at(week, datetime(2026, 12, 16, 21, 59, 59)) is False

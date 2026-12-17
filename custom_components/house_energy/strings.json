@@ -119,7 +119,7 @@
           "offpeak_schedule": "Offpeak schedule"
         },
         "data_description": {
-          "offpeak_schedule": "On while the cheap (off-peak) tariff applies; a schedule's next event gives the next change"
+          "offpeak_schedule": "On while the cheap (off-peak) tariff applies; a schedule helper's weekly blocks give the next interval's tariff"
         }
       },
       "roles_house": {

@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.core import Event, EventStateChangedData, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 PRICE_PERIOD = {True: "offpeak", False: "peak"}
+WEEK_REFRESH = timedelta(hours=1)  # how often the tariff schedule's weekly blocks are read again
 
 
 class House:
@@ -44,6 +46,7 @@ class House:
         self.production = prod.Production()  # PV production (DC), before the battery
         self.price_log: dict[str, tuple[float, float]] = {}  # interval start -> (import price, export price) when it began
         self.sources: list[str] = []
+        self.week: dict | None = None  # the tariff schedule's weekly blocks (a schedule helper only)
         self._store: Store = Store(self.hass, 1, f"{DOMAIN}.house")
         self._unsub: list[Callable[[], None]] = []
         self._sources_unsub: Callable[[], None] | None = None
@@ -76,6 +79,8 @@ class House:
         self._watch_sources()
         self._unsub.append(self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_updated))
         self._unsub.append(async_track_time_interval(self.hass, self._minute, timedelta(minutes=1)))
+        self._unsub.append(async_track_time_interval(self.hass, self._refresh_week, WEEK_REFRESH))
+        self.hass.async_create_task(self.async_refresh_week())
         if not self.activity.get("last_activity"):  # first start: assume occupied for the hold time
             self.activity = {"last_activity": dt_util.now().isoformat(), "last_activity_entity": ""}
             self._save()
@@ -91,6 +96,28 @@ class House:
     @callback
     def _minute(self, _now: object = None) -> None:
         self._changed()
+
+    @callback
+    def _refresh_week(self, _now: object = None) -> None:
+        self.hass.async_create_task(self.async_refresh_week())
+
+    async def async_refresh_week(self) -> None:
+        """Read the tariff schedule's weekly blocks (schedule.get_schedule). Next interval's price comes from them: the
+        schedule's next_event cannot tell a block that ends where the next one begins (22:00-24:00, 00:00-08:00) from a
+        change of tariff. Kept as it was when the call fails; unset when the role is not a schedule helper."""
+        eid = self.e.role("offpeak_schedule")
+        if not eid or not eid.startswith("schedule."):
+            self.week = None
+            return
+        try:
+            resp = await self.hass.services.async_call("schedule", "get_schedule", {"entity_id": eid}, blocking=True,
+                                                       return_response=True)
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.debug("Prices: the weekly blocks of %s could not be read (%s)", eid, err)
+            return
+        week = (resp or {}).get(eid)
+        if isinstance(week, dict) and week:
+            self.week = {d: [{"from": str(b["from"]), "to": str(b["to"])} for b in blocks] for d, blocks in week.items()}
 
     # ---- prices
     @property
@@ -117,7 +144,7 @@ class House:
     def grid_next(self) -> tuple[float, str, str]:
         now = dt_util.now()
         ev = dt_util.parse_datetime(str(self.e.rattrs("offpeak_schedule").get("next_event") or ""))
-        v = pr.offpeak_next(now, self.offpeak_now(), ev)
+        v = pr.offpeak_next(now, self.offpeak_now(), ev, self.week)
         return self._price(v), PRICE_PERIOD[v], pr.next_interval_start(now).isoformat()
 
     def delivered(self) -> float | None:

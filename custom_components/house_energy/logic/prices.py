@@ -1,7 +1,9 @@
 """Energy prices and the battery cost model. All prices in currency/kWh.
 
-Grid price now: off-peak / peak from the tariff schedule. Next interval: the same, flipped when the schedule's
-next_event falls at or before the start of the next quarter-hour.
+Grid price now: off-peak / peak from the tariff schedule. Next interval: from the schedule's weekly blocks at the start of
+the next quarter-hour; without the blocks (the role is not a schedule helper), the current state flipped when the schedule's
+next_event falls at or before the start of the next quarter-hour. The flip is wrong where one block ends exactly where the
+next begins (22:00-24:00 then 00:00-08:00): next_event is the end of the first block but the state does not change.
 
 Battery cost model, once per finished quarter-hour:
   charge / discharge of the interval = delta of the battery's total charge / discharge counters (kWh, AC side)
@@ -34,20 +36,26 @@ def next_interval_start(now: datetime) -> datetime:
     return now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + timedelta(minutes=15)
 
 
-def _seconds(clock: str) -> int:
-    h, m, s = (int(x) for x in str(clock).split(":")[:3] + ["0", "0"][: max(0, 3 - len(str(clock).split(":")))])
-    return h * 3600 + m * 60 + s
+def _seconds(clock: str) -> float:
+    """Seconds since midnight of "HH:MM[:SS[.ffffff]]" ("24:00:00" is the end of the day)."""
+    parts = str(clock).split(":")
+    parts += ["0"] * (3 - len(parts))
+    return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
 
 
 def offpeak_at(week: dict, local: datetime) -> bool:
     """Is the local time inside an off-peak block of a weekly schedule {"monday": [{"from": "00:00:00", "to": "08:00:00"}]}
-    (the shape of a Home Assistant schedule helper; "24:00:00" is the end of the day)?"""
+    (the shape of a Home Assistant schedule helper, or of its schedule.get_schedule response, which ends a day's last block
+    at "23:59:59.999999"; "24:00:00" is also the end of the day)?"""
     day = local.strftime("%A").lower()
     t = local.hour * 3600 + local.minute * 60 + local.second
     return any(_seconds(b["from"]) <= t < _seconds(b["to"]) for b in (week.get(day) or []))
 
 
-def offpeak_next(now: datetime, offpeak_now: bool, next_event: datetime | None) -> bool:
+def offpeak_next(now: datetime, offpeak_now: bool, next_event: datetime | None, week: dict | None = None) -> bool:
+    """Is the next quarter-hour off-peak? From the weekly blocks when known, else from the next event."""
+    if week:
+        return offpeak_at(week, next_interval_start(now))
     flips = next_event is not None and next_event <= next_interval_start(now)
     return offpeak_now != flips
 

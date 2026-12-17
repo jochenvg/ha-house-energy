@@ -33,6 +33,30 @@ async def test_prices_come_from_the_schedule_and_the_settings(hass):
     assert e.house.grid_now() == (0.19, "peak")
 
 
+async def test_the_next_interval_before_midnight_stays_off_peak_with_a_two_block_schedule(hass, freezer):
+    """22:00-24:00 and 00:00-08:00: the schedule's next_event is 00:00 at 23:50 although the state does not change."""
+    from homeassistant.core import ServiceCall, SupportsResponse
+
+    block = [{"from": "00:00:00", "to": "08:00:00"}, {"from": "22:00:00", "to": "23:59:59.999999"}]
+    days = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+    async def get_schedule(call: ServiceCall) -> dict:
+        return {call.data["entity_id"]: {d: block for d in days}}
+
+    hass.services.async_register("schedule", "get_schedule", get_schedule, supports_response=SupportsResponse.ONLY)
+    freezer.move_to("2026-12-16 23:50:00+00:00")
+    states = price_states()
+    states["schedule.t_vazio"] = ("on", {"next_event": "2026-12-17T00:00:00+00:00"})
+    _, e, _ = await setup_house(hass, roles={**PRICE_ROLES, "offpeak_schedule": "schedule.t_vazio"}, states=states,
+                                settings={"price_offpeak": 0.11, "price_peak": 0.19})
+    assert e.house.week is not None
+    assert e.house.grid_now() == (0.11, "offpeak")
+    assert e.house.grid_next()[:2] == (0.11, "offpeak")  # 00:00 is off-peak
+    freezer.move_to("2026-12-17 07:50:00+00:00")  # the real change at 08:00
+    hass.states.async_set("schedule.t_vazio", "on", {"next_event": "2026-12-17T08:00:00+00:00"})
+    assert e.house.grid_next()[:2] == (0.19, "peak")
+
+
 async def test_the_battery_cost_model_runs_per_interval(hass):
     _, e, _ = await setup_house(hass, roles=PRICE_ROLES, states=price_states(), settings={
         "battery_round_trip_efficiency": 0.81, "price_offpeak": 0.1099})
