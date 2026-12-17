@@ -60,7 +60,7 @@ ROLES: tuple[Role, ...] = (
     Role("battery_stop_charge", "battery", ("button",), "Button that stops a forced charge"),
     # tariff
     Role("offpeak_schedule", "tariff", ("schedule", "binary_sensor", "input_boolean"),
-         "On while the cheap (off-peak) tariff applies; a schedule's next event gives the next change"),
+         "On while the cheap (off-peak) tariff applies; a schedule helper's weekly blocks give the next interval's tariff"),
     # house
     Role("house_load_power", "house", SENSOR, "Total house consumption in W (statistics for the load profile)"),
     Role("weather", "house", ("weather",), "Weather entity with an hourly forecast"),
